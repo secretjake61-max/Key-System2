@@ -1,4 +1,5 @@
-# bot.py (Render Compatible + Token)
+# bot.py (Render Compatible + Safe Token)
+
 import discord
 from discord import app_commands
 from discord.ext import commands
@@ -14,7 +15,9 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 # ==========================================
 # CONFIGURATION
 # ==========================================
-DISCORD_TOKEN = "MTU3OTAzNjg0Mjg5OTE1MzAwOA.GqUYmd.tJpauqKbaKWLpdS2YvihbX9rKCv4DyGHSQRnPg"
+# Kukunin niya yung token sa Render Environment Variables.
+# IWAN MO ITONG BLANKO. HUWAG MO LAGYAN NG TOKEN DITO.
+DISCORD_TOKEN = os.environ.get("DISCORD_TOKEN", "")
 FIREBASE_URL = "https://keygen-e2306-default-rtdb.firebaseio.com"
 PORT = int(os.environ.get("PORT", 8080))
 
@@ -90,7 +93,10 @@ async def genkey(interaction: discord.Interaction, duration: app_commands.Choice
         await interaction.followup.send(f"❌ Error: {str(e)}", ephemeral=True)
 
 if __name__ == "__main__":
-    # Start dummy web server para hindi mapatay ng Render
-    Thread(target=run_server, daemon=True).start()
-    # Start bot
-    bot.run(DISCORD_TOKEN)
+    if not DISCORD_TOKEN:
+        print("ERROR: DISCORD_TOKEN environment variable is missing!")
+    else:
+        # Start dummy web server para hindi mapatay ng Render
+        Thread(target=run_server, daemon=True).start()
+        # Start bot
+        bot.run(DISCORD_TOKEN)
