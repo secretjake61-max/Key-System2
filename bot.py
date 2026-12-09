@@ -1,4 +1,4 @@
-# bot.py (Ultimate Key System - Pagination Added)
+# bot.py (Ultimate Key System - Refresh & Delete Keys in Logs)
 
 import discord
 from discord import app_commands
@@ -38,7 +38,6 @@ class WebServer(BaseHTTPRequestHandler):
             post_data = self.rfile.read(content_length)
             try:
                 data = json.loads(post_data)
-                # Fire async task to send discord log
                 import asyncio
                 asyncio.run_coroutine_threadsafe(send_webhook_log(data), bot.loop)
                 self.send_response(200)
@@ -140,13 +139,12 @@ async def delete_firebase_key(key):
             return response.status in [200, 204]
 
 # ==========================================
-# PAGINATION VIEW FOR KEYLOGS
+# PAGINATION & MANAGEMENT VIEW
 # ==========================================
 class KeyLogsView(discord.ui.View):
-    def __init__(self, keys, current_time, pages):
-        super().__init__(timeout=180) # 3 minutes timeout
+    def __init__(self, keys, pages):
+        super().__init__(timeout=300) # 5 minutes timeout
         self.keys = keys
-        self.current_time = current_time
         self.pages = pages
         self.current_page = 0
         self.update_buttons()
@@ -161,6 +159,7 @@ class KeyLogsView(discord.ui.View):
         start_index = self.current_page * 20
         end_index = start_index + 20
         current_keys = self.keys[start_index:end_index]
+        current_time = int(time.time())
 
         embed = discord.Embed(
             title="📊 Lamuerte Key Database",
@@ -180,7 +179,7 @@ class KeyLogsView(discord.ui.View):
             status_emoji = "🟢"
             status_text = "Active"
             
-            if self.current_time > expires:
+            if current_time > expires:
                 status_emoji = "🔴"
                 status_text = "Expired"
             elif len(hwids) >= max_dev:
@@ -215,6 +214,21 @@ class KeyLogsView(discord.ui.View):
             )
         return embed
 
+    async def refresh_data(self):
+        new_keys = await fetch_firebase_keys()
+        if not new_keys:
+            self.keys = []
+            self.pages = 1
+            return False
+            
+        sorted_keys = sorted(new_keys.items(), key=lambda x: x[1].get("expires", 0) if isinstance(x[1], dict) else 0, reverse=True)
+        self.keys = sorted_keys
+        self.pages = max(1, (len(sorted_keys) + 20 - 1) // 20)
+        if self.current_page >= self.pages:
+            self.current_page = max(0, self.pages - 1)
+        self.update_buttons()
+        return True
+
     @discord.ui.button(label="⏪ First", style=discord.ButtonStyle.secondary)
     async def first_page(self, interaction: discord.Interaction, button: discord.ui.Button):
         self.current_page = 0
@@ -240,6 +254,42 @@ class KeyLogsView(discord.ui.View):
         self.current_page = self.pages - 1
         self.update_buttons()
         await interaction.response.edit_message(embed=self.generate_embed(), view=self)
+
+    @discord.ui.button(label="🔄 Refresh", style=discord.ButtonStyle.success, row=1)
+    async def refresh_logs(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await interaction.response.defer()
+        success = await self.refresh_data()
+        if success:
+            await interaction.edit_original_response(embed=self.generate_embed(), view=self)
+        else:
+            await interaction.followup.send("No keys found or error refreshing.", ephemeral=True)
+
+    @discord.ui.button(label="🗑️ Delete Key", style=discord.ButtonStyle.danger, row=1)
+    async def delete_key_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await interaction.response.send_modal(DeleteKeyModal(self))
+
+class DeleteKeyModal(discord.ui.Modal, title="Delete Key"):
+    key_input = discord.ui.TextInput(
+        label="Key to Delete",
+        placeholder="LAMUERTE-XXXXXXXXXXXX",
+        required=True
+    )
+
+    def __init__(self, parent_view):
+        super().__init__()
+        self.parent_view = parent_view
+
+    async def on_submit(self, interaction: discord.Interaction):
+        await interaction.response.defer()
+        key_to_delete = self.key_input.value.strip()
+        
+        success = await delete_firebase_key(key_to_delete)
+        if success:
+            await self.parent_view.refresh_data()
+            await interaction.edit_original_response(embed=self.parent_view.generate_embed(), view=self.parent_view)
+            await interaction.followup.send(f"✅ Key `{key_to_delete}` deleted.", ephemeral=True)
+        else:
+            await interaction.followup.send(f"❌ Failed to delete key `{key_to_delete}`. It may not exist.", ephemeral=True)
 
 # ==========================================
 # COMMANDS
@@ -326,8 +376,6 @@ async def keylogs(interaction: discord.Interaction):
         await interaction.followup.send("No keys found in database.")
         return
         
-    current_time = int(time.time())
-    
     try:
         sorted_keys = sorted(keys.items(), key=lambda x: x[1].get("expires", 0) if isinstance(x[1], dict) else 0, reverse=True)
     except Exception:
@@ -338,7 +386,7 @@ async def keylogs(interaction: discord.Interaction):
     items_per_page = 20
     pages = max(1, (len(sorted_keys) + items_per_page - 1) // items_per_page)
     
-    view = KeyLogsView(sorted_keys, current_time, pages)
+    view = KeyLogsView(sorted_keys, pages)
     embed = view.generate_embed()
     
     await interaction.followup.send(embed=embed, view=view)
