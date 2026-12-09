@@ -1,4 +1,4 @@
-# bot.py (Ultimate Key System - v14)
+# bot.py (Ultimate Key System - v15 No Banner)
 
 import discord
 from discord import app_commands
@@ -23,7 +23,6 @@ GUILD_ID = int(os.environ.get("GUILD_ID", 1491719058951901315))
 FIREBASE_URL = "https://keygen-e2306-default-rtdb.firebaseio.com"
 PORT = int(os.environ.get("PORT", 8080))
 LOG_CHANNEL_ID = int(os.environ.get("LOG_CHANNEL_ID", 0))
-BANNER_URL = "https://i.imgur.com/cLKEf59.png"
 
 # ==========================================
 # DUMMY WEB SERVER
@@ -329,7 +328,7 @@ async def genkey(interaction: discord.Interaction, devices: int, preset: app_com
             timestamp=discord.utils.utcnow()
         )
         
-        embed.set_thumbnail(url=BANNER_URL)
+        embed.set_thumbnail(url=interaction.user.display_avatar.url)
         
         embed.add_field(name="🔑 Your Key", value=f"```fix\n{new_key}\n```", inline=False)
         
