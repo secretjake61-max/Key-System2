@@ -1,4 +1,4 @@
-# bot.py (Ultimate Key System - Cache-Buster v5)
+# bot.py (Ultimate Key System - Banner + Delete Fix)
 
 import discord
 from discord import app_commands
@@ -23,6 +23,7 @@ GUILD_ID = int(os.environ.get("GUILD_ID", 1491719058951901315))
 FIREBASE_URL = "https://keygen-e2306-default-rtdb.firebaseio.com"
 PORT = int(os.environ.get("PORT", 8080))
 LOG_CHANNEL_ID = int(os.environ.get("LOG_CHANNEL_ID", 0))
+BANNER_URL = "https://i.imgur.com/cLKEf59.png"
 
 # ==========================================
 # DUMMY WEB SERVER
@@ -321,10 +322,14 @@ async def genkey(interaction: discord.Interaction, devices: int, preset: app_com
     }
 
     if await put_firebase_key(new_key, data):
-        embed = discord.Embed(title="✨ Lamuerte | Key Generated", color=0xffffff, timestamp=discord.utils.utcnow())
+        embed = discord.Embed(title=" Lamuerte | Key Generated", color=0xffffff, timestamp=discord.utils.utcnow())
         embed.add_field(name="🔑 Key", value=f"```fix\n{new_key}\n```", inline=False)
         embed.add_field(name="⏱️ Expires", value=f"<t:{expires_at}:R>", inline=True)
         embed.add_field(name="📱 Limit", value=f"`{max(1, devices)} Device(s)`", inline=True)
+        
+        # Add the banner from URL
+        embed.set_image(url=BANNER_URL)
+        
         await interaction.followup.send(embed=embed)
     else:
         await interaction.followup.send("❌ Database Error.")
