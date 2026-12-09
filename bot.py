@@ -1,4 +1,4 @@
-# bot.py (Ultimate Key System - No-Race Delete v4)
+# bot.py (Ultimate Key System - Cache-Buster v5)
 
 import discord
 from discord import app_commands
@@ -110,8 +110,10 @@ def parse_duration(duration_str):
     return total_seconds
 
 async def fetch_firebase_keys():
+    cache_buster = int(time.time() * 1000)
+    url = f"{FIREBASE_URL}/keys.json?t={cache_buster}"
     async with aiohttp.ClientSession() as session:
-        async with session.get(f"{FIREBASE_URL}/keys.json") as response:
+        async with session.get(url) as response:
             if response.status == 200:
                 text = await response.text()
                 return json.loads(text) if text and text != "null" else {}
@@ -265,7 +267,6 @@ class DeleteKeyModal(discord.ui.Modal, title="Delete Key by Number"):
             await interaction.followup.send("❌ Invalid number. Type a # from the list.", ephemeral=True)
             return
 
-        # index into the flat sorted list
         idx = key_num - 1
         key_to_delete, _ = self.parent_view.keys[idx]
 
@@ -277,8 +278,6 @@ class DeleteKeyModal(discord.ui.Modal, title="Delete Key by Number"):
             )
             return
 
-        # CHANGED: drop it from the local array immediately, no re-fetch.
-        # The firebase delete is confirmed 200; the embed no longer waits for propagation.
         self.parent_view.keys.pop(idx)
         self.parent_view.pages = max(1, (len(self.parent_view.keys) + 19) // 20)
         if self.parent_view.current_page >= self.parent_view.pages:
