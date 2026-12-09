@@ -1,4 +1,4 @@
-# bot.py (Fixed Slash Commands & Complete Key Logging)
+# bot.py (Ultimate Key System - Hardcoded GUILD_ID)
 
 import discord
 from discord import app_commands
@@ -18,12 +18,15 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 # CONFIGURATION
 # ==========================================
 DISCORD_TOKEN = os.environ.get("DISCORD_TOKEN", "")
+# HARDCODED GUILD ID FROM YOU
+GUILD_ID = 1491719058951901315 
 FIREBASE_URL = "https://keygen-e2306-default-rtdb.firebaseio.com"
 PORT = int(os.environ.get("PORT", 8080))
-LOG_CHANNEL_ID = int(os.environ.get("LOG_CHANNEL_ID", 0))
+# Replace this with your actual log channel ID later
+LOG_CHANNEL_ID = int(os.environ.get("LOG_CHANNEL_ID", 0)) 
 
 # ==========================================
-# DUMMY WEB SERVER (Render keep-alive)
+# DUMMY WEB SERVER (Railway/Render keep-alive)
 # ==========================================
 class WebServer(BaseHTTPRequestHandler):
     def do_GET(self):
@@ -36,7 +39,7 @@ def run_server():
     server.serve_forever()
 
 # ==========================================
-# BOT SETUP (FIXED INTENTS)
+# BOT SETUP
 # ==========================================
 class MyBot(commands.Bot):
     def __init__(self):
@@ -47,8 +50,14 @@ class MyBot(commands.Bot):
     async def setup_hook(self):
         try:
             self.tree.clear_commands(guild=None)
-            synced = await self.tree.sync()
-            print(f"[*] Synced {len(synced)} commands globally!")
+            if GUILD_ID != 0:
+                guild = discord.Object(id=GUILD_ID)
+                self.tree.copy_global_to(guild=guild)
+                synced = await self.tree.sync(guild=guild)
+                print(f"[*] Synced {len(synced)} commands to GUILD {GUILD_ID} instantly!")
+            else:
+                synced = await self.tree.sync()
+                print(f"[*] Synced {len(synced)} commands globally (may take up to 1 hour).")
         except Exception as e:
             print(f"[!] Sync error: {e}")
             traceback.print_exc()
