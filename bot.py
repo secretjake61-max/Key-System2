@@ -1,4 +1,5 @@
-# bot.py (ULTIMATE SYNC FIX - FORCE GUILD & ADD BOT INVITE CHECK)
+# bot.py (SECURE VERSION - NO HARDCODED TOKENS)
+# Push this file to GitHub safely. Put your secrets in Railway Variables.
 
 import discord
 from discord import app_commands
@@ -15,13 +16,13 @@ from threading import Thread
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 # ==========================================
-# CONFIGURATION
+# CONFIGURATION (Reads from Railway Env Vars)
 # ==========================================
 DISCORD_TOKEN = os.environ.get("DISCORD_TOKEN", "")
-GUILD_ID = 1491719058951901315  # HARDCODED SERVER ID
+GUILD_ID = int(os.environ.get("GUILD_ID", 1491719058951901315)) # Defaults to your server ID if not set
 FIREBASE_URL = "https://keygen-e2306-default-rtdb.firebaseio.com"
 PORT = int(os.environ.get("PORT", 8080))
-LOG_CHANNEL_ID = 1491719060197609654 # Palitan mo to ng tamang channel ID pag ready ka na
+LOG_CHANNEL_ID = int(os.environ.get("LOG_CHANNEL_ID", 0)) 
 
 # ==========================================
 # DUMMY WEB SERVER (Railway keep-alive)
@@ -41,31 +42,19 @@ def run_server():
 # ==========================================
 class MyBot(commands.Bot):
     def __init__(self):
-        intents = discord.Intents.all() # FORCE ALL INTENTS PARA WALANG MISS
+        intents = discord.Intents.all()
         super().__init__(command_prefix="!", intents=intents)
 
     async def setup_hook(self):
         print("[*] Starting command sync...")
         try:
-            # LINISIN ANG GLOBAL AT GUILD COMMANDS
             self.tree.clear_commands(guild=None)
             guild = discord.Object(id=GUILD_ID)
             self.tree.clear_commands(guild=guild)
             
-            # KOPYAHIN ANG MGA BAGONG COMMANDS
             self.tree.copy_global_to(guild=guild)
-            
-            # I-SYNC SA GUILD (INSTANT)
             synced = await self.tree.sync(guild=guild)
             print(f"[*] ✅ Synced {len(synced)} commands to GUILD {GUILD_ID} instantly!")
-            
-            # OPTIONAL: I-SYNC DIN SA GLOBAL (Pwedeng mawala sa ibang server kung ayaw mo)
-            # global_synced = await self.tree.sync()
-            # print(f"[*] Synced {len(global_synced)} commands globally.")
-            
-        except discord.HTTPException as e:
-            print(f"[!] HTTP Sync error: {e}")
-            traceback.print_exc()
         except Exception as e:
             print(f"[!] Sync error: {e}")
             traceback.print_exc()
@@ -76,7 +65,7 @@ bot = MyBot()
 async def on_ready():
     print(f"✅ Logged in as {bot.user}")
     print(f"🔗 Invite link: https://discord.com/api/oauth2/authorize?client_id={bot.user.id}&permissions=8&scope=bot%20applications.commands")
-    print("[!] IMPORTANT: Make sure you re-invite the bot using the link above to grant 'applications.commands' scope!")
+    print("[!] IMPORTANT: Click the invite link above if you haven't invited the bot with 'applications.commands' scope!")
 
 @bot.event
 async def on_error(event, *args, **kwargs):
