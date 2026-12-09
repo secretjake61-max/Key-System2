@@ -1,4 +1,4 @@
-# bot.py (Force Sync + Fixed Syntax)
+# bot.py (Ultimate Key System + Persistent Logs)
 
 import discord
 from discord import app_commands
@@ -23,7 +23,7 @@ PORT = int(os.environ.get("PORT", 8080))
 LOG_CHANNEL_ID = int(os.environ.get("LOG_CHANNEL_ID", 0))
 
 # ==========================================
-# DUMMY WEB SERVER
+# DUMMY WEB SERVER (Render keep-alive)
 # ==========================================
 class WebServer(BaseHTTPRequestHandler):
     def do_GET(self):
@@ -44,14 +44,8 @@ class MyBot(commands.Bot):
 
     async def setup_hook(self):
         try:
-            # 1. I-clear muna yung mga lumang commands para walang duplicate
             self.tree.clear_commands(guild=None)
-            
-            # 2. I-sync para mawala yung mga luma
             await self.tree.sync()
-            print("[*] Cleared old commands.")
-            
-            # 3. I-sync ulit para lumabas yung mga bago
             synced = await self.tree.sync()
             print(f"[*] Synced {len(synced)} commands globally!")
         except Exception as e:
@@ -317,6 +311,9 @@ async def keyreset(interaction: discord.Interaction, key: str):
     except Exception as e:
         await interaction.followup.send(f"❌ Error: {str(e)}")
 
+# ==========================================
+# MAIN ENTRY
+# ==========================================
 if __name__ == "__main__":
     if not DISCORD_TOKEN:
         print("ERROR: DISCORD_TOKEN environment variable is missing!")
