@@ -1,4 +1,4 @@
-# bot.py (Ultimate Key System - Final)
+# bot.py (Ultimate Key System - Final v7)
 
 import discord
 from discord import app_commands
