@@ -1,4 +1,4 @@
-# bot.py (Ultimate Key System + Persistent Logs)
+# bot.py (Fixed Slash Commands & Complete Key Logging)
 
 import discord
 from discord import app_commands
@@ -36,16 +36,17 @@ def run_server():
     server.serve_forever()
 
 # ==========================================
-# BOT SETUP
+# BOT SETUP (FIXED INTENTS)
 # ==========================================
 class MyBot(commands.Bot):
     def __init__(self):
-        super().__init__(command_prefix="!", intents=discord.Intents.default())
+        intents = discord.Intents.default()
+        intents.message_content = True
+        super().__init__(command_prefix="!", intents=intents)
 
     async def setup_hook(self):
         try:
             self.tree.clear_commands(guild=None)
-            await self.tree.sync()
             synced = await self.tree.sync()
             print(f"[*] Synced {len(synced)} commands globally!")
         except Exception as e:
