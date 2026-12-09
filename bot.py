@@ -1,12 +1,9 @@
-# bot.py (FINAL FIX - COMMANDS WERE MISSING DECORATORS)
-# The issue was that the commands didn't have the @bot.tree.command decorator
-# in the previous iteration, so Discord saw 0 commands to sync.
-# This version puts them back.
+# bot.py (AIOHTTP VERSION - FIX FOR THINKING HANG)
 
 import discord
 from discord import app_commands
 from discord.ext import commands
-import urllib.request
+import aiohttp
 import json
 import random
 import string
@@ -17,18 +14,12 @@ import traceback
 from threading import Thread
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
-# ==========================================
-# CONFIGURATION
-# ==========================================
 DISCORD_TOKEN = os.environ.get("DISCORD_TOKEN", "")
 GUILD_ID = int(os.environ.get("GUILD_ID", 1491719058951901315)) 
 FIREBASE_URL = "https://keygen-e2306-default-rtdb.firebaseio.com"
 PORT = int(os.environ.get("PORT", 8080))
 LOG_CHANNEL_ID = int(os.environ.get("LOG_CHANNEL_ID", 0)) 
 
-# ==========================================
-# DUMMY WEB SERVER
-# ==========================================
 class WebServer(BaseHTTPRequestHandler):
     def do_GET(self):
         self.send_response(200)
@@ -39,20 +30,14 @@ def run_server():
     server = HTTPServer(('0.0.0.0', PORT), WebServer)
     server.serve_forever()
 
-# ==========================================
-# BOT SETUP
-# ==========================================
 class MyBot(commands.Bot):
     def __init__(self):
         intents = discord.Intents.all()
         super().__init__(command_prefix="!", intents=intents)
 
     async def setup_hook(self):
-        print("[*] Starting command sync...")
         try:
             guild = discord.Object(id=GUILD_ID)
-            # We don't clear commands here anymore to prevent wiping them.
-            # We just copy and sync.
             self.tree.copy_global_to(guild=guild)
             synced = await self.tree.sync(guild=guild)
             print(f"[*] ✅ Synced {len(synced)} commands to GUILD {GUILD_ID} instantly!")
@@ -66,9 +51,49 @@ bot = MyBot()
 async def on_ready():
     print(f"✅ Logged in as {bot.user}")
 
-# ==========================================
-# COMMANDS
-# ==========================================
+def parse_duration(duration_str):
+    matches = re.findall(r'(\d+)([smhdw])', duration_str.lower())
+    if not matches:
+        return None
+    total_seconds = 0
+    for amount, unit in matches:
+        amount = int(amount)
+        if unit == 's': total_seconds += amount
+        elif unit == 'm': total_seconds += amount * 60
+        elif unit == 'h': total_seconds += amount * 3600
+        elif unit == 'd': total_seconds += amount * 86400
+        elif unit == 'w': total_seconds += amount * 604800
+    return total_seconds
+
+async def send_log_channel(embed):
+    if LOG_CHANNEL_ID == 0:
+        return
+    try:
+        channel = bot.get_channel(LOG_CHANNEL_ID)
+        if channel:
+            await channel.send(embed=embed)
+    except Exception as e:
+        print(f"[!] Failed to send log: {e}")
+
+# ASYNC HTTP REQUEST (FIXES TIMEOUTS)
+async def fetch_firebase_keys():
+    async with aiohttp.ClientSession() as session:
+        async with session.get(f"{FIREBASE_URL}/keys.json") as response:
+            if response.status == 200:
+                text = await response.text()
+                return json.loads(text) if text != "null" else {}
+            return {}
+
+async def put_firebase_key(key, data):
+    async with aiohttp.ClientSession() as session:
+        async with session.put(f"{FIREBASE_URL}/keys/{key}.json", json=data) as response:
+            return response.status in [200, 201]
+
+async def delete_firebase_key(key):
+    async with aiohttp.ClientSession() as session:
+        async with session.delete(f"{FIREBASE_URL}/keys/{key}.json") as response:
+            return response.status in [200, 204]
+
 @bot.tree.command(name="genkey", description="Generate a new Lamuerte Key")
 @app_commands.describe(
     devices="How many devices can use this key? (e.g. 1, 3, 5)",
@@ -115,39 +140,36 @@ async def genkey(interaction: discord.Interaction, devices: int, preset: app_com
         "generated_by": str(interaction.user)
     }
     
-    url = f"{FIREBASE_URL}/keys/{new_key}.json"
-    
     try:
-        req = urllib.request.Request(url, data=json.dumps(data).encode(), method='PUT', headers={'Content-Type': 'application/json'})
-        with urllib.request.urlopen(req) as response:
-            if response.status in [200, 201]:
-                embed = discord.Embed(
-                    title="✨ Lamuerte Fantasma | Key Generated",
-                    color=discord.Color.from_rgb(255, 255, 255),
-                    timestamp=discord.utils.utcnow()
-                )
-                embed.add_field(name="🔑 Your Key", value=f"```fix\n{new_key}\n```", inline=False)
-                embed.add_field(name="⏱️ Duration", value=f"`{duration_text}`", inline=True)
-                embed.add_field(name="📱 Device Lock", value=f"`{devices} Device(s)`", inline=True)
-                embed.add_field(name="👤 Generated By", value=interaction.user.mention, inline=True)
-                embed.add_field(name="📅 Expires", value=f"<t:{expires_at}:F> (<t:{expires_at}:R>)", inline=False)
-                embed.set_thumbnail(url=interaction.user.display_avatar.url)
-                embed.set_footer(text="Lamuerte Fantasma • Premium Key System")
-                
-                await interaction.followup.send(embed=embed)
-                
-                log_embed = discord.Embed(
-                    title="🔑 New Key Generated",
-                    color=0xFFFFFF,
-                    timestamp=discord.utils.utcnow()
-                )
-                log_embed.add_field(name="Key", value=f"`{new_key}`", inline=True)
-                log_embed.add_field(name="Duration", value=f"`{duration_text}`", inline=True)
-                log_embed.add_field(name="Device Limit", value=f"`{devices}`", inline=True)
-                log_embed.add_field(name="Generated By", value=interaction.user.mention, inline=False)
-                await send_log_channel(log_embed)
-            else:
-                await interaction.followup.send(f"❌ Error: {response.status}")
+        success = await put_firebase_key(new_key, data)
+        if success:
+            embed = discord.Embed(
+                title="✨ Lamuerte Fantasma | Key Generated",
+                color=discord.Color.from_rgb(255, 255, 255),
+                timestamp=discord.utils.utcnow()
+            )
+            embed.add_field(name="🔑 Your Key", value=f"```fix\n{new_key}\n```", inline=False)
+            embed.add_field(name="⏱️ Duration", value=f"`{duration_text}`", inline=True)
+            embed.add_field(name="📱 Device Lock", value=f"`{devices} Device(s)`", inline=True)
+            embed.add_field(name="👤 Generated By", value=interaction.user.mention, inline=True)
+            embed.add_field(name="📅 Expires", value=f"<t:{expires_at}:F> (<t:{expires_at}:R>)", inline=False)
+            embed.set_thumbnail(url=interaction.user.display_avatar.url)
+            embed.set_footer(text="Lamuerte Fantasma • Premium Key System")
+            
+            await interaction.followup.send(embed=embed)
+            
+            log_embed = discord.Embed(
+                title="🔑 New Key Generated",
+                color=0xFFFFFF,
+                timestamp=discord.utils.utcnow()
+            )
+            log_embed.add_field(name="Key", value=f"`{new_key}`", inline=True)
+            log_embed.add_field(name="Duration", value=f"`{duration_text}`", inline=True)
+            log_embed.add_field(name="Device Limit", value=f"`{devices}`", inline=True)
+            log_embed.add_field(name="Generated By", value=interaction.user.mention, inline=False)
+            await send_log_channel(log_embed)
+        else:
+            await interaction.followup.send("❌ Error saving to database.")
     except Exception as e:
         print(f"[!] Genkey error: {e}")
         traceback.print_exc()
@@ -157,7 +179,12 @@ async def genkey(interaction: discord.Interaction, devices: int, preset: app_com
 async def keylogs(interaction: discord.Interaction):
     await interaction.response.defer()
     
-    keys = get_all_keys()
+    try:
+        keys = await fetch_firebase_keys()
+    except Exception as e:
+        await interaction.followup.send(f"❌ Database Error: {str(e)}")
+        return
+
     if not keys:
         await interaction.followup.send("No keys found in database.")
         return
@@ -172,7 +199,6 @@ async def keylogs(interaction: discord.Interaction):
     try:
         sorted_keys = sorted(keys.items(), key=lambda x: x[1].get("expires", 0) if isinstance(x[1], dict) else 0, reverse=True)
     except Exception as e:
-        print(f"[!] Sort error: {e}")
         await interaction.followup.send("❌ Error sorting keys.")
         return
     
@@ -221,57 +247,56 @@ async def keylogs(interaction: discord.Interaction):
 async def revokekey(interaction: discord.Interaction, key: str):
     await interaction.response.defer()
     
-    success = delete_key(key)
-    
-    if success:
-        embed = discord.Embed(
-            title="🔴 Key Revoked",
-            description=f"The key `{key}` has been permanently deleted from the database.",
-            color=0xFF0000,
-            timestamp=discord.utils.utcnow()
-        )
-        embed.set_footer(text="Lamuerte Fantasma • Revocation System")
-        await interaction.followup.send(embed=embed)
-        await send_log_channel(embed)
-    else:
-        await interaction.followup.send(f"❌ Failed to revoke key `{key}`. It may not exist or there was an API error.")
+    try:
+        success = await delete_firebase_key(key)
+        if success:
+            embed = discord.Embed(
+                title="🔴 Key Revoked",
+                description=f"The key `{key}` has been permanently deleted from the database.",
+                color=0xFF0000,
+                timestamp=discord.utils.utcnow()
+            )
+            embed.set_footer(text="Lamuerte Fantasma • Revocation System")
+            await interaction.followup.send(embed=embed)
+            await send_log_channel(embed)
+        else:
+            await interaction.followup.send(f"❌ Failed to revoke key `{key}`. It may not exist or there was an API error.")
+    except Exception as e:
+        await interaction.followup.send(f"❌ Error: {str(e)}")
 
 @bot.tree.command(name="keyreset", description="Reset the HWIDs of a specific key (Unbind)")
 @app_commands.describe(key="The key you want to reset")
 async def keyreset(interaction: discord.Interaction, key: str):
     await interaction.response.defer()
     
-    url = f"{FIREBASE_URL}/keys/{key}.json"
     try:
-        req = urllib.request.Request(url, headers={'User-Agent': 'Mozilla/5.0'})
-        with urllib.request.urlopen(req) as response:
-            data = json.loads(response.read().decode())
-            
-        if data == "null" or not data:
+        async with aiohttp.ClientSession() as session:
+            async with session.get(f"{FIREBASE_URL}/keys/{key}.json") as response:
+                text = await response.text()
+                data = json.loads(text) if text != "null" else None
+
+        if not data:
             await interaction.followup.send("❌ Key not found.")
             return
             
         data["hwids"] = []
         
-        req_put = urllib.request.Request(url, data=json.dumps(data).encode(), method='PUT', headers={'Content-Type': 'application/json'})
-        with urllib.request.urlopen(req_put) as response_put:
-            if response_put.status in [200, 201]:
-                embed = discord.Embed(
-                    title="🔄 Key Reset",
-                    description=f"Successfully reset HWIDs for key `{key}`. The key can now be used on a new device.",
-                    color=0xFFFF00,
-                    timestamp=discord.utils.utcnow()
-                )
-                await interaction.followup.send(embed=embed)
-                await send_log_channel(embed)
-            else:
-                await interaction.followup.send(f"❌ Failed to reset key: {response_put.status}")
+        async with aiohttp.ClientSession() as session:
+            async with session.put(f"{FIREBASE_URL}/keys/{key}.json", json=data) as response:
+                if response.status in [200, 201]:
+                    embed = discord.Embed(
+                        title="🔄 Key Reset",
+                        description=f"Successfully reset HWIDs for key `{key}`. The key can now be used on a new device.",
+                        color=0xFFFF00,
+                        timestamp=discord.utils.utcnow()
+                    )
+                    await interaction.followup.send(embed=embed)
+                    await send_log_channel(embed)
+                else:
+                    await interaction.followup.send(f"❌ Failed to reset key: {response.status}")
     except Exception as e:
         await interaction.followup.send(f"❌ Error: {str(e)}")
 
-# ==========================================
-# MAIN ENTRY
-# ==========================================
 if __name__ == "__main__":
     if not DISCORD_TOKEN:
         print("ERROR: DISCORD_TOKEN environment variable is missing!")
