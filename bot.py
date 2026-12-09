@@ -1,4 +1,4 @@
-# bot.py (Ultimate Key System - Refresh & Delete Keys in Logs)
+# bot.py (Ultimate Key System - Numbered Key Deletion)
 
 import discord
 from discord import app_commands
@@ -163,13 +163,17 @@ class KeyLogsView(discord.ui.View):
 
         embed = discord.Embed(
             title="📊 Lamuerte Key Database",
-            description=f"Showing page **{self.current_page + 1}** of **{self.pages}**",
+            description=f"Showing page **{self.current_page + 1}** of **{self.pages}**\n*Use the Delete Button and enter the Number (e.g. 1) to remove a key.*",
             color=0x2b2d31,
             timestamp=discord.utils.utcnow()
         )
 
-        for k, v in current_keys:
+        # Loop through the keys for this page, keeping track of the actual page number (1, 2, 3...)
+        for idx, (k, v) in enumerate(current_keys):
             if not isinstance(v, dict): continue
+            
+            # The number corresponding to the key in this specific page view
+            key_number = start_index + idx + 1
             
             expires = v.get("expires", 0)
             hwids = v.get("hwids", [])
@@ -204,11 +208,12 @@ class KeyLogsView(discord.ui.View):
                 f"**Expires:** {time_str}\n"
                 f"**Devices:** `{len(hwids)}/{max_dev}`\n"
                 f"**Created By:** {gen_by}\n"
-                f"**Roblox Users:**\n{users_display}"
+                f"**Roblox Users:**\n{users_display}\n"
+                f"**Full Key:** `{k}`"
             )
             
             embed.add_field(
-                name=f"🔑 `{k}`",
+                name=f"#{key_number} | 🔑 `{k[:8]}...`",
                 value=field_value,
                 inline=False
             )
@@ -264,14 +269,14 @@ class KeyLogsView(discord.ui.View):
         else:
             await interaction.followup.send("No keys found or error refreshing.", ephemeral=True)
 
-    @discord.ui.button(label="🗑️ Delete Key", style=discord.ButtonStyle.danger, row=1)
+    @discord.ui.button(label="🗑️ Delete Key (Enter #)", style=discord.ButtonStyle.danger, row=1)
     async def delete_key_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await interaction.response.send_modal(DeleteKeyModal(self))
 
-class DeleteKeyModal(discord.ui.Modal, title="Delete Key"):
-    key_input = discord.ui.TextInput(
-        label="Key to Delete",
-        placeholder="LAMUERTE-XXXXXXXXXXXX",
+class DeleteKeyModal(discord.ui.Modal, title="Delete Key by Number"):
+    number_input = discord.ui.TextInput(
+        label="Key Number (e.g. 1, 2, 3)",
+        placeholder="Enter the # number seen in the list",
         required=True
     )
 
@@ -281,15 +286,24 @@ class DeleteKeyModal(discord.ui.Modal, title="Delete Key"):
 
     async def on_submit(self, interaction: discord.Interaction):
         await interaction.response.defer()
-        key_to_delete = self.key_input.value.strip()
-        
-        success = await delete_firebase_key(key_to_delete)
-        if success:
-            await self.parent_view.refresh_data()
-            await interaction.edit_original_response(embed=self.parent_view.generate_embed(), view=self.parent_view)
-            await interaction.followup.send(f"✅ Key `{key_to_delete}` deleted.", ephemeral=True)
-        else:
-            await interaction.followup.send(f"❌ Failed to delete key `{key_to_delete}`. It may not exist.", ephemeral=True)
+        try:
+            key_num = int(self.number_input.value.strip())
+            if key_num < 1 or key_num > len(self.parent_view.keys):
+                raise ValueError
+            
+            # Adjust index based on list length
+            key_to_delete = self.parent_view.keys[key_num - 1][0]
+            
+            success = await delete_firebase_key(key_to_delete)
+            if success:
+                await self.parent_view.refresh_data()
+                await interaction.edit_original_response(embed=self.parent_view.generate_embed(), view=self.parent_view)
+                await interaction.followup.send(f"✅ Key #{key_num} (`{key_to_delete[:8]}...`) deleted.", ephemeral=True)
+            else:
+                await interaction.followup.send(f"❌ Failed to delete key #{key_num}.", ephemeral=True)
+                
+        except ValueError:
+            await interaction.followup.send("❌ Invalid number entered. Please type a valid Number from the list.", ephemeral=True)
 
 # ==========================================
 # COMMANDS
