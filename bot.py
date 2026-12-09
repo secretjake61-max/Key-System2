@@ -1,4 +1,4 @@
-# bot.py (Ultimate Key System - Multi-Delete)
+# bot.py (Ultimate Key System - Dropdown Keylogs)
 
 import discord
 from discord import app_commands
@@ -134,6 +134,51 @@ async def delete_firebase_key(key):
             return resp.status in (200, 201, 204), f"HTTP {resp.status}"
 
 # ==========================================
+# DROPDOWN SELECT
+# ==========================================
+class KeyDeleteSelect(discord.ui.Select):
+    def __init__(self, parent_view):
+        self.parent_view = parent_view
+        options = []
+        start_index = parent_view.current_page * 20
+        end_index = min(start_index + 20, len(parent_view.keys))
+        
+        for i in range(start_index, end_index):
+            k, v = parent_view.keys[i]
+            options.append(discord.SelectOption(
+                label=f"#{i+1} | {k}",
+                value=str(i)
+            ))
+            
+        if not options:
+            options.append(discord.SelectOption(label="No keys on this page", value="-1"))
+            
+        super().__init__(placeholder="Select a key to delete...", min_values=1, max_values=1, options=options, row=2)
+
+    async def callback(self, interaction: discord.Interaction):
+        idx = int(self.values[0])
+        if idx < 0 or idx >= len(self.parent_view.keys):
+            return await interaction.response.defer()
+            
+        key_to_delete = self.parent_view.keys[idx][0]
+        await interaction.response.defer()
+        
+        ok, reason = await delete_firebase_key(key_to_delete)
+        if ok:
+            self.parent_view.keys.pop(idx)
+            self.parent_view.pages = max(1, (len(self.parent_view.keys) + 19) // 20)
+            if self.parent_view.current_page >= self.parent_view.pages:
+                self.parent_view.current_page = max(0, self.parent_view.pages - 1)
+                
+            self.parent_view.rebuild_select()
+            self.parent_view.update_buttons()
+            
+            try:
+                await interaction.edit_original_response(embed=self.parent_view.generate_embed(), view=self.parent_view)
+            except discord.NotFound:
+                pass
+
+# ==========================================
 # PAGINATION & MANAGEMENT VIEW
 # ==========================================
 class KeyLogsView(discord.ui.View):
@@ -144,6 +189,13 @@ class KeyLogsView(discord.ui.View):
         self.current_page = 0
         self.message: discord.Message | None = message
         self.update_buttons()
+        self.add_item(KeyDeleteSelect(self))
+
+    def rebuild_select(self):
+        for child in self.children:
+            if isinstance(child, KeyDeleteSelect):
+                self.remove_item(child)
+        self.add_item(KeyDeleteSelect(self))
 
     def update_buttons(self):
         self.first_page.disabled = self.current_page == 0
@@ -159,7 +211,7 @@ class KeyLogsView(discord.ui.View):
 
         embed = discord.Embed(
             title="📊 Lamuerte Key Database",
-            description=f"Showing page **{self.current_page + 1}** of **{self.pages}**\n*Use the Delete Button and enter the # Number to remove a key.*",
+            description=f"Showing page **{self.current_page + 1}** of **{self.pages}**\n*Use the dropdown below to delete a key.*",
             color=0x2b2d31,
             timestamp=discord.utils.utcnow()
         )
@@ -200,6 +252,7 @@ class KeyLogsView(discord.ui.View):
             self.pages = 1
             self.current_page = 0
             self.update_buttons()
+            self.rebuild_select()
             return True
         sorted_keys = sorted(
             new_keys.items(),
@@ -211,28 +264,29 @@ class KeyLogsView(discord.ui.View):
         if self.current_page >= self.pages:
             self.current_page = max(0, self.pages - 1)
         self.update_buttons()
+        self.rebuild_select()
         return True
 
     @discord.ui.button(label="⏪ First", style=discord.ButtonStyle.secondary)
     async def first_page(self, interaction, button):
-        self.current_page = 0; self.update_buttons()
+        self.current_page = 0; self.update_buttons(); self.rebuild_select()
         await interaction.response.edit_message(embed=self.generate_embed(), view=self)
 
     @discord.ui.button(label="◀️ Prev", style=discord.ButtonStyle.primary)
     async def prev_page(self, interaction, button):
         if self.current_page > 0:
-            self.current_page -= 1; self.update_buttons()
+            self.current_page -= 1; self.update_buttons(); self.rebuild_select()
             await interaction.response.edit_message(embed=self.generate_embed(), view=self)
 
     @discord.ui.button(label="Next ▶️", style=discord.ButtonStyle.primary)
     async def next_page(self, interaction, button):
         if self.current_page < self.pages - 1:
-            self.current_page += 1; self.update_buttons()
+            self.current_page += 1; self.update_buttons(); self.rebuild_select()
             await interaction.response.edit_message(embed=self.generate_embed(), view=self)
 
     @discord.ui.button(label="Last ⏩", style=discord.ButtonStyle.secondary)
     async def last_page(self, interaction, button):
-        self.current_page = self.pages - 1; self.update_buttons()
+        self.current_page = self.pages - 1; self.update_buttons(); self.rebuild_select()
         await interaction.response.edit_message(embed=self.generate_embed(), view=self)
 
     @discord.ui.button(label="🔄 Refresh", style=discord.ButtonStyle.success, row=1)
@@ -240,126 +294,6 @@ class KeyLogsView(discord.ui.View):
         await interaction.response.defer()
         await self.refresh_data()
         await interaction.edit_original_response(embed=self.generate_embed(), view=self)
-
-    @discord.ui.button(label="🗑️ Delete Key", style=discord.ButtonStyle.danger, row=1)
-    async def delete_key_btn(self, interaction, button):
-        await interaction.response.send_modal(DeleteKeyModal(self, self.message or interaction.message))
-
-    @discord.ui.button(label="💥 Multi Delete", style=discord.ButtonStyle.danger, row=1)
-    async def multi_delete_btn(self, interaction, button):
-        await interaction.response.send_modal(MultiDeleteModal(self, self.message or interaction.message))
-
-class DeleteKeyModal(discord.ui.Modal, title="Delete Key by Number"):
-    number_input = discord.ui.TextInput(
-        label="Key # (e.g. 1, 2, 3)",
-        placeholder="Enter the # number seen in the list",
-        required=True
-    )
-
-    def __init__(self, parent_view: KeyLogsView, message: discord.Message):
-        super().__init__()
-        self.parent_view = parent_view
-        self.message = message
-
-    async def on_submit(self, interaction: discord.Interaction):
-        await interaction.response.defer(ephemeral=True)
-        try:
-            key_num = int(self.number_input.value.strip())
-            if key_num < 1 or key_num > len(self.parent_view.keys):
-                raise ValueError
-        except (ValueError, IndexError):
-            await interaction.followup.send("❌ Invalid number. Type a # from the list.", ephemeral=True)
-            return
-
-        idx = key_num - 1
-        key_to_delete, _ = self.parent_view.keys[idx]
-
-        ok, reason = await delete_firebase_key(key_to_delete)
-        if not ok:
-            await interaction.followup.send(
-                f"❌ Delete FAILED for `{key_to_delete}`\n**reason:** {reason}",
-                ephemeral=True
-            )
-            return
-
-        self.parent_view.keys.pop(idx)
-        self.parent_view.pages = max(1, (len(self.parent_view.keys) + 19) // 20)
-        if self.parent_view.current_page >= self.parent_view.pages:
-            self.parent_view.current_page = max(0, self.parent_view.pages - 1)
-        self.parent_view.update_buttons()
-
-        try:
-            await self.message.edit(embed=self.parent_view.generate_embed(), view=self.parent_view)
-        except discord.NotFound:
-            pass
-
-        await interaction.followup.send(
-            f"✅ Deleted #{key_num} → `{key_to_delete}` ({reason})",
-            ephemeral=True
-        )
-
-class MultiDeleteModal(discord.ui.Modal, title="Multi Delete Keys"):
-    numbers_input = discord.ui.TextInput(
-        label="Key #s (e.g. 1, 3, 5 or 1-5)",
-        placeholder="Enter the numbers to delete",
-        required=True
-    )
-
-    def __init__(self, parent_view: KeyLogsView, message: discord.Message):
-        super().__init__()
-        self.parent_view = parent_view
-        self.message = message
-
-    async def on_submit(self, interaction: discord.Interaction):
-        await interaction.response.defer(ephemeral=True)
-        text = self.numbers_input.value.strip()
-        if not text:
-            return await interaction.followup.send("❌ Invalid input.", ephemeral=True)
-
-        indices = set()
-        for part in text.split(","):
-            part = part.strip()
-            if "-" in part:
-                try:
-                    start, end = map(int, part.split("-"))
-                    for i in range(start, end + 1):
-                        if 1 <= i <= len(self.parent_view.keys): indices.add(i - 1)
-                except ValueError: pass
-            else:
-                try:
-                    i = int(part)
-                    if 1 <= i <= len(self.parent_view.keys): indices.add(i - 1)
-                except ValueError: pass
-
-        if not indices:
-            return await interaction.followup.send("❌ No valid numbers found.", ephemeral=True)
-
-        sorted_indices = sorted(list(indices), reverse=True)
-        deleted_keys = []
-        failed = 0
-
-        for idx in sorted_indices:
-            key_to_delete = self.parent_view.keys[idx][0]
-            ok, reason = await delete_firebase_key(key_to_delete)
-            if ok:
-                self.parent_view.keys.pop(idx)
-                deleted_keys.append(key_to_delete)
-            else:
-                failed += 1
-
-        self.parent_view.pages = max(1, (len(self.parent_view.keys) + 19) // 20)
-        if self.parent_view.current_page >= self.parent_view.pages:
-            self.parent_view.current_page = max(0, self.parent_view.pages - 1)
-        self.parent_view.update_buttons()
-
-        try:
-            await self.message.edit(embed=self.parent_view.generate_embed(), view=self.parent_view)
-        except discord.NotFound:
-            pass
-
-        msg = f"✅ Deleted {len(deleted_keys)} key(s)."
-        if failed: msg += f" ❌ Failed to delete {failed} key(s)."
-        await interaction.followup.send(msg, ephemeral=True)
 
 # ==========================================
 # COMMANDS
