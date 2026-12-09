@@ -1,5 +1,4 @@
-# bot.py (Ultimate Version: Webhook Logs + Stats + History)
-
+# bot.py (Public Messages + Revoke Command)
 import discord
 from discord import app_commands
 from discord.ext import commands
@@ -13,19 +12,14 @@ import re
 from threading import Thread
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
-# ==========================================
-# CONFIGURATION
-# ==========================================
+# CONFIG
 DISCORD_TOKEN = os.environ.get("DISCORD_TOKEN", "")
 FIREBASE_URL = "https://keygen-e2306-default-rtdb.firebaseio.com"
 PORT = int(os.environ.get("PORT", 8080))
 
-# PALITAN MO ITO NG WEBHOOK URL MO PARA SA LOGS
-LOG_WEBHOOK_URL = os.environ.get("LOG_WEBHOOK", "https://discord.com/api/webhooks/1579035543340318730/LlEwWkDKGKwVZ5aOrgTH1NqQZnolJL57GU9nPXpDzc2fIRaae27H278SZ35gx6DSgxYr")
+# ILAGAY MO DITO YUNG CHANNEL ID MO
+LOG_CHANNEL_ID = int(os.environ.get("LOG_CHANNEL_ID", 0))
 
-# ==========================================
-# DUMMY WEB SERVER
-# ==========================================
 class WebServer(BaseHTTPRequestHandler):
     def do_GET(self):
         self.send_response(200)
@@ -36,9 +30,6 @@ def run_server():
     server = HTTPServer(('0.0.0.0', PORT), WebServer)
     server.serve_forever()
 
-# ==========================================
-# BOT SETUP
-# ==========================================
 class MyBot(commands.Bot):
     def __init__(self):
         super().__init__(command_prefix="!", intents=discord.Intents.default())
@@ -53,9 +44,6 @@ bot = MyBot()
 async def on_ready():
     print(f"Logged in as {bot.user}")
 
-# ==========================================
-# HELPERS
-# ==========================================
 def parse_duration(duration_str):
     matches = re.findall(r'(\d+)([smhdw])', duration_str.lower())
     if not matches:
@@ -71,15 +59,15 @@ def parse_duration(duration_str):
         elif unit == 'w': total_seconds += amount * 604800
     return total_seconds
 
-def send_webhook_log(embed_data):
-    if "REPLACE_ME" in LOG_WEBHOOK_URL:
+async def send_log_channel(embed):
+    if LOG_CHANNEL_ID == 0:
         return
-    try:
-        data = json.dumps({"embeds": [embed_data]}).encode()
-        req = urllib.request.Request(LOG_WEBHOOK_URL, data=data, headers={'Content-Type': 'application/json'}, method='POST')
-        urllib.request.urlopen(req)
-    except Exception as e:
-        print(f"Webhook error: {e}")
+    channel = bot.get_channel(LOG_CHANNEL_ID)
+    if channel:
+        try:
+            await channel.send(embed=embed)
+        except Exception as e:
+            print(f"Failed to send log: {e}")
 
 def get_all_keys():
     url = f"{FIREBASE_URL}/keys.json"
@@ -89,6 +77,15 @@ def get_all_keys():
             return json.loads(response.read().decode())
     except Exception:
         return {}
+
+def delete_key(key):
+    url = f"{FIREBASE_URL}/keys/{key}.json"
+    try:
+        req = urllib.request.Request(url, method='DELETE', headers={'User-Agent': 'Mozilla/5.0'})
+        with urllib.request.urlopen(req) as response:
+            return response.status in [200, 204]
+    except Exception:
+        return False
 
 # ==========================================
 # COMMANDS
@@ -109,7 +106,8 @@ def get_all_keys():
     app_commands.Choice(name="Lifetime", value="999w")
 ])
 async def genkey(interaction: discord.Interaction, devices: int, preset: app_commands.Choice[str] = None, custom_time: str = None):
-    await interaction.response.defer(ephemeral=True)
+    # WALANG EPHEMERAL DITO PARA MAKITA NG LAHAT
+    await interaction.response.defer()
     
     if custom_time:
         seconds = parse_duration(custom_time)
@@ -118,11 +116,11 @@ async def genkey(interaction: discord.Interaction, devices: int, preset: app_com
         seconds = parse_duration(preset.value)
         duration_text = preset.name
     else:
-        await interaction.followup.send("❌ Please provide a `custom_time` or select a `preset`.", ephemeral=True)
+        await interaction.followup.send("❌ Please provide a `custom_time` or select a `preset`.")
         return
         
     if not seconds or seconds <= 0:
-        await interaction.followup.send("❌ Invalid time format. Use `10s`, `5m`, `1h`.", ephemeral=True)
+        await interaction.followup.send("❌ Invalid time format. Use `10s`, `5m`, `1h`.")
         return
 
     if devices < 1:
@@ -160,34 +158,31 @@ async def genkey(interaction: discord.Interaction, devices: int, preset: app_com
                 embed.set_thumbnail(url=interaction.user.display_avatar.url)
                 embed.set_footer(text="Lamuerte Fantasma • Premium Key System")
                 
-                await interaction.followup.send(embed=embed, ephemeral=True)
+                await interaction.followup.send(embed=embed)
                 
-                # LOG TO WEBHOOK
-                log_embed = {
-                    "title": "🔑 New Key Generated",
-                    "color": 0xFFFFFF,
-                    "fields": [
-                        {"name": "Key", "value": f"`{new_key}`", "inline": True},
-                        {"name": "Duration", "value": f"`{duration_text}`", "inline": True},
-                        {"name": "Device Limit", "value": f"`{devices}`", "inline": True},
-                        {"name": "Generated By", "value": interaction.user.mention, "inline": False}
-                    ],
-                    "footer": {"text": "Lamuerte Logs"}
-                }
-                send_webhook_log(log_embed)
+                log_embed = discord.Embed(
+                    title="🔑 New Key Generated",
+                    color=0xFFFFFF,
+                    timestamp=discord.utils.utcnow()
+                )
+                log_embed.add_field(name="Key", value=f"`{new_key}`", inline=True)
+                log_embed.add_field(name="Duration", value=f"`{duration_text}`", inline=True)
+                log_embed.add_field(name="Device Limit", value=f"`{devices}`", inline=True)
+                log_embed.add_field(name="Generated By", value=interaction.user.mention, inline=False)
+                await send_log_channel(log_embed)
                 
             else:
-                await interaction.followup.send(f"❌ Error: {response.status}", ephemeral=True)
+                await interaction.followup.send(f"❌ Error: {response.status}")
     except Exception as e:
-        await interaction.followup.send(f"❌ Error: {str(e)}", ephemeral=True)
+        await interaction.followup.send(f"❌ Error: {str(e)}")
 
 @bot.tree.command(name="keylogs", description="View all generated keys and their status")
 async def keylogs(interaction: discord.Interaction):
-    await interaction.response.defer(ephemeral=True)
+    await interaction.response.defer()
     
     keys = get_all_keys()
     if not keys:
-        await interaction.followup.send("No keys found in database.", ephemeral=True)
+        await interaction.followup.send("No keys found in database.")
         return
         
     current_time = int(time.time())
@@ -197,15 +192,15 @@ async def keylogs(interaction: discord.Interaction):
     expired_count = 0
     used_count = 0
     
-    # Sort keys by expiration
     sorted_keys = sorted(keys.items(), key=lambda x: x[1].get("expires", 0) if isinstance(x[1], dict) else 0, reverse=True)
     
-    for k, v in sorted_keys[:15]: # Show top 15 recent
+    for k, v in sorted_keys[:15]:
         if not isinstance(v, dict): continue
         
         expires = v.get("expires", 0)
         hwids = v.get("hwids", [])
         max_dev = v.get("max_devices", 1)
+        gen_by = v.get("generated_by", "Unknown")
         
         status = "🟢 Active"
         if current_time > expires:
@@ -218,19 +213,52 @@ async def keylogs(interaction: discord.Interaction):
             active_count += 1
             
         time_str = f"<t:{expires}:R>" if expires else "Unknown"
+        
+        users_str = ""
+        if len(hwids) > 0:
+            users_str = "\n**Users:** "
+            for entry in hwids:
+                if type(entry) == "table" and entry.username:
+                    users_str = users_str .. f"`{entry.username}`, "
+                elif type(entry) == "string":
+                    users_str = users_str .. f"`{entry}`, "
+            users_str = users_str:gsub(", $", "")
+            
         embed.add_field(
             name=f"`{k}`",
-            value=f"{status} | {len(hwids)}/{max_dev} Devs | Ends {time_str}",
+            value=f"{status} | {len(hwids)}/{max_dev} Devs | Ends {time_str}\nGen By: {gen_by}{users_str}",
             inline=False
         )
         
     embed.set_footer(text=f"Total: {len(keys)} | Active: {active_count} | Used: {used_count} | Expired: {expired_count}")
-    await interaction.followup.send(embed=embed, ephemeral=True)
+    await interaction.followup.send(embed=embed)
+
+@bot.tree.command(name="revokekey", description="Revoke and delete a key permanently")
+@app_commands.describe(key="The key you want to revoke")
+async def revokekey(interaction: discord.Interaction, key: str):
+    await interaction.response.defer()
+    
+    success = delete_key(key)
+    
+    if success:
+        embed = discord.Embed(
+            title="🔴 Key Revoked",
+            description=f"The key `{key}` has been permanently deleted from the database.",
+            color=0xFF0000,
+            timestamp=discord.utils.utcnow()
+        )
+        embed.set_footer(text="Lamuerte Fantasma • Revocation System")
+        await interaction.followup.send(embed=embed)
+        
+        # Log to channel
+        await send_log_channel(embed)
+    else:
+        await interaction.followup.send(f"❌ Failed to revoke key `{key}`. It may not exist or there was an API error.")
 
 @bot.tree.command(name="keyreset", description="Reset the HWIDs of a specific key (Unbind)")
 @app_commands.describe(key="The key you want to reset")
 async def keyreset(interaction: discord.Interaction, key: str):
-    await interaction.response.defer(ephemeral=True)
+    await interaction.response.defer()
     
     url = f"{FIREBASE_URL}/keys/{key}.json"
     try:
@@ -239,20 +267,26 @@ async def keyreset(interaction: discord.Interaction, key: str):
             data = json.loads(response.read().decode())
             
         if data == "null" or not data:
-            await interaction.followup.send("❌ Key not found.", ephemeral=True)
+            await interaction.followup.send("❌ Key not found.")
             return
             
-        # Reset HWIDs
         data["hwids"] = []
         
         req_put = urllib.request.Request(url, data=json.dumps(data).encode(), method='PUT', headers={'Content-Type': 'application/json'})
         with urllib.request.urlopen(req_put) as response_put:
             if response_put.status in [200, 201]:
-                await interaction.followup.send(f"✅ Successfully reset HWIDs for key `{key}`. The key can now be used on a new device.", ephemeral=True)
+                embed = discord.Embed(
+                    title="🔄 Key Reset",
+                    description=f"Successfully reset HWIDs for key `{key}`. The key can now be used on a new device.",
+                    color=0xFFFF00,
+                    timestamp=discord.utils.utcnow()
+                )
+                await interaction.followup.send(embed=embed)
+                await send_log_channel(embed)
             else:
-                await interaction.followup.send(f"❌ Failed to reset key: {response_put.status}", ephemeral=True)
+                await interaction.followup.send(f"❌ Failed to reset key: {response_put.status}")
     except Exception as e:
-        await interaction.followup.send(f"❌ Error: {str(e)}", ephemeral=True)
+        await interaction.followup.send(f"❌ Error: {str(e)}")
 
 if __name__ == "__main__":
     if not DISCORD_TOKEN:
