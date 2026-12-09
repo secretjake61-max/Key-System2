@@ -1,4 +1,4 @@
-# bot.py (Ultimate Key System - v12 Full)
+# bot.py (Ultimate Key System - v13 Author)
 
 import discord
 from discord import app_commands
@@ -329,7 +329,9 @@ async def genkey(interaction: discord.Interaction, devices: int, preset: app_com
             timestamp=discord.utils.utcnow()
         )
         
+        embed.set_author(name=interaction.user.display_name, icon_url=interaction.user.display_avatar.url)
         embed.set_thumbnail(url=BANNER_URL)
+        
         embed.add_field(name="🔑 Your Key", value=f"```fix\n{new_key}\n```", inline=False)
         
         duration_display = "Custom"
