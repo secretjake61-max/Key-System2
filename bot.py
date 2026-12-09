@@ -1,4 +1,4 @@
-# bot.py (Ultimate Key System - v9)
+# bot.py (Ultimate Key System - Multi-Delete)
 
 import discord
 from discord import app_commands
@@ -23,7 +23,6 @@ GUILD_ID = int(os.environ.get("GUILD_ID", 1491719058951901315))
 FIREBASE_URL = "https://keygen-e2306-default-rtdb.firebaseio.com"
 PORT = int(os.environ.get("PORT", 8080))
 LOG_CHANNEL_ID = int(os.environ.get("LOG_CHANNEL_ID", 0))
-BANNER_URL = "https://i.imgur.com/cLKEf59.png"
 
 # ==========================================
 # DUMMY WEB SERVER
@@ -246,6 +245,10 @@ class KeyLogsView(discord.ui.View):
     async def delete_key_btn(self, interaction, button):
         await interaction.response.send_modal(DeleteKeyModal(self, self.message or interaction.message))
 
+    @discord.ui.button(label="💥 Multi Delete", style=discord.ButtonStyle.danger, row=1)
+    async def multi_delete_btn(self, interaction, button):
+        await interaction.response.send_modal(MultiDeleteModal(self, self.message or interaction.message))
+
 class DeleteKeyModal(discord.ui.Modal, title="Delete Key by Number"):
     number_input = discord.ui.TextInput(
         label="Key # (e.g. 1, 2, 3)",
@@ -295,6 +298,69 @@ class DeleteKeyModal(discord.ui.Modal, title="Delete Key by Number"):
             ephemeral=True
         )
 
+class MultiDeleteModal(discord.ui.Modal, title="Multi Delete Keys"):
+    numbers_input = discord.ui.TextInput(
+        label="Key #s (e.g. 1, 3, 5 or 1-5)",
+        placeholder="Enter the numbers to delete",
+        required=True
+    )
+
+    def __init__(self, parent_view: KeyLogsView, message: discord.Message):
+        super().__init__()
+        self.parent_view = parent_view
+        self.message = message
+
+    async def on_submit(self, interaction: discord.Interaction):
+        await interaction.response.defer(ephemeral=True)
+        text = self.numbers_input.value.strip()
+        if not text:
+            return await interaction.followup.send("❌ Invalid input.", ephemeral=True)
+
+        indices = set()
+        for part in text.split(","):
+            part = part.strip()
+            if "-" in part:
+                try:
+                    start, end = map(int, part.split("-"))
+                    for i in range(start, end + 1):
+                        if 1 <= i <= len(self.parent_view.keys): indices.add(i - 1)
+                except ValueError: pass
+            else:
+                try:
+                    i = int(part)
+                    if 1 <= i <= len(self.parent_view.keys): indices.add(i - 1)
+                except ValueError: pass
+
+        if not indices:
+            return await interaction.followup.send("❌ No valid numbers found.", ephemeral=True)
+
+        sorted_indices = sorted(list(indices), reverse=True)
+        deleted_keys = []
+        failed = 0
+
+        for idx in sorted_indices:
+            key_to_delete = self.parent_view.keys[idx][0]
+            ok, reason = await delete_firebase_key(key_to_delete)
+            if ok:
+                self.parent_view.keys.pop(idx)
+                deleted_keys.append(key_to_delete)
+            else:
+                failed += 1
+
+        self.parent_view.pages = max(1, (len(self.parent_view.keys) + 19) // 20)
+        if self.parent_view.current_page >= self.parent_view.pages:
+            self.parent_view.current_page = max(0, self.parent_view.pages - 1)
+        self.parent_view.update_buttons()
+
+        try:
+            await self.message.edit(embed=self.parent_view.generate_embed(), view=self.parent_view)
+        except discord.NotFound:
+            pass
+
+        msg = f"✅ Deleted {len(deleted_keys)} key(s)."
+        if failed: msg += f" ❌ Failed to delete {failed} key(s)."
+        await interaction.followup.send(msg, ephemeral=True)
+
 # ==========================================
 # COMMANDS
 # ==========================================
@@ -322,36 +388,10 @@ async def genkey(interaction: discord.Interaction, devices: int, preset: app_com
     }
 
     if await put_firebase_key(new_key, data):
-        embed = discord.Embed(
-            title="✨ Lamuerte Fantasma | Key Generated",
-            color=0x2b2d31,
-            timestamp=discord.utils.utcnow()
-        )
-        
-        # Author with profile picture at top
-        embed.set_author(name=interaction.user.display_name, icon_url=interaction.user.display_avatar.url)
-        
-        # Banner as thumbnail on the right side
-        embed.set_thumbnail(url=BANNER_URL)
-        
-        # Key field
-        embed.add_field(name="🔑 Your Key", value=f"```fix\n{new_key}\n```", inline=False)
-        
-        # Duration logic
-        duration_display = "Custom"
-        if custom_time:
-            duration_display = custom_time
-        elif preset:
-            duration_display = preset.name
-            
-        # Details row
-        embed.add_field(name="⌛ Duration", value=f"`{duration_display}`", inline=True)
-        embed.add_field(name="🖥️ Device Lock", value=f"`{max(1, devices)} Device(s)`", inline=True)
-        embed.add_field(name="👤 Generated By", value=interaction.user.mention, inline=True)
-        
-        # Expires row
-        embed.add_field(name="📅 Expires", value=f"<t:{expires_at}:f> (<t:{expires_at}:R>)", inline=False)
-        
+        embed = discord.Embed(title="✨ Lamuerte | Key Generated", color=0xffffff, timestamp=discord.utils.utcnow())
+        embed.add_field(name="🔑 Key", value=f"```fix\n{new_key}\n```", inline=False)
+        embed.add_field(name="⏱️ Expires", value=f"<t:{expires_at}:R>", inline=True)
+        embed.add_field(name="📱 Limit", value=f"`{max(1, devices)} Device(s)`", inline=True)
         await interaction.followup.send(embed=embed)
     else:
         await interaction.followup.send("❌ Database Error.")
