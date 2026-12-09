@@ -1,4 +1,4 @@
-# bot.py (Ultimate Key System - Enhanced UI & Full Logs)
+# bot.py (Ultimate Key System - Pagination Added)
 
 import discord
 from discord import app_commands
@@ -24,13 +24,33 @@ PORT = int(os.environ.get("PORT", 8080))
 LOG_CHANNEL_ID = int(os.environ.get("LOG_CHANNEL_ID", 0)) 
 
 # ==========================================
-# DUMMY WEB SERVER
+# DUMMY WEB SERVER (Railway keep-alive & Webhook)
 # ==========================================
 class WebServer(BaseHTTPRequestHandler):
     def do_GET(self):
         self.send_response(200)
         self.end_headers()
         self.wfile.write(b"Bot is alive!")
+
+    def do_POST(self):
+        if self.path == "/logkey":
+            content_length = int(self.headers.get('Content-Length', 0))
+            post_data = self.rfile.read(content_length)
+            try:
+                data = json.loads(post_data)
+                # Fire async task to send discord log
+                import asyncio
+                asyncio.run_coroutine_threadsafe(send_webhook_log(data), bot.loop)
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(b"OK")
+            except Exception as e:
+                self.send_response(500)
+                self.end_headers()
+                self.wfile.write(str(e).encode())
+        else:
+            self.send_response(404)
+            self.end_headers()
 
 def run_server():
     server = HTTPServer(('0.0.0.0', PORT), WebServer)
@@ -59,6 +79,30 @@ bot = MyBot()
 @bot.event
 async def on_ready():
     print(f"✅ Logged in as {bot.user}")
+
+async def send_webhook_log(data):
+    if LOG_CHANNEL_ID == 0:
+        return
+    try:
+        channel = bot.get_channel(LOG_CHANNEL_ID)
+        if channel:
+            embed = discord.Embed(
+                title="🔑 Key Logged",
+                color=0x2b2d31,
+                timestamp=discord.utils.utcnow()
+            )
+            embed.add_field(name="Key", value=f"`{data.get('key', 'Unknown')}`", inline=False)
+            embed.add_field(name="Roblox User", value=f"`{data.get('roblox_user', 'Unknown')}`", inline=True)
+            embed.add_field(name="HWID", value=f"`{data.get('hwid', 'Unknown')[:15]}...`", inline=True)
+            
+            expires = data.get('expires_at', 0)
+            if expires:
+                embed.add_field(name="Expires", value=f"<t:{expires}:F>", inline=False)
+                
+            embed.set_footer(text="Lamuerte Fantasma • Webhook Log")
+            await channel.send(embed=embed)
+    except Exception as e:
+        print(f"[!] Failed to send webhook log: {e}")
 
 # ==========================================
 # HELPERS & HTTP
@@ -94,6 +138,108 @@ async def delete_firebase_key(key):
     async with aiohttp.ClientSession() as session:
         async with session.delete(f"{FIREBASE_URL}/keys/{key}.json") as response:
             return response.status in [200, 204]
+
+# ==========================================
+# PAGINATION VIEW FOR KEYLOGS
+# ==========================================
+class KeyLogsView(discord.ui.View):
+    def __init__(self, keys, current_time, pages):
+        super().__init__(timeout=180) # 3 minutes timeout
+        self.keys = keys
+        self.current_time = current_time
+        self.pages = pages
+        self.current_page = 0
+        self.update_buttons()
+
+    def update_buttons(self):
+        self.first_page.disabled = self.current_page == 0
+        self.prev_page.disabled = self.current_page == 0
+        self.next_page.disabled = self.current_page >= self.pages - 1
+        self.last_page.disabled = self.current_page >= self.pages - 1
+
+    def generate_embed(self):
+        start_index = self.current_page * 20
+        end_index = start_index + 20
+        current_keys = self.keys[start_index:end_index]
+
+        embed = discord.Embed(
+            title="📊 Lamuerte Key Database",
+            description=f"Showing page **{self.current_page + 1}** of **{self.pages}**",
+            color=0x2b2d31,
+            timestamp=discord.utils.utcnow()
+        )
+
+        for k, v in current_keys:
+            if not isinstance(v, dict): continue
+            
+            expires = v.get("expires", 0)
+            hwids = v.get("hwids", [])
+            max_dev = v.get("max_devices", 1)
+            gen_by = v.get("generated_by", "Unknown")
+            
+            status_emoji = "🟢"
+            status_text = "Active"
+            
+            if self.current_time > expires:
+                status_emoji = "🔴"
+                status_text = "Expired"
+            elif len(hwids) >= max_dev:
+                status_emoji = "🟡"
+                status_text = "Maxed Out"
+                
+            time_str = f"<t:{expires}:R>" if expires else "Unknown"
+            
+            user_list = []
+            if len(hwids) > 0:
+                for entry in hwids:
+                    if isinstance(entry, dict):
+                        rbx_name = entry.get('username', 'Unknown')
+                        user_list.append(f"👤 `{rbx_name}`")
+                    elif isinstance(entry, str):
+                        user_list.append(f"👤 `{entry}`")
+            
+            users_display = "\n".join(user_list) if user_list else "*No devices bound*"
+            
+            field_value = (
+                f"**Status:** {status_emoji} {status_text}\n"
+                f"**Expires:** {time_str}\n"
+                f"**Devices:** `{len(hwids)}/{max_dev}`\n"
+                f"**Created By:** {gen_by}\n"
+                f"**Roblox Users:**\n{users_display}"
+            )
+            
+            embed.add_field(
+                name=f"🔑 `{k}`",
+                value=field_value,
+                inline=False
+            )
+        return embed
+
+    @discord.ui.button(label="⏪ First", style=discord.ButtonStyle.secondary)
+    async def first_page(self, interaction: discord.Interaction, button: discord.ui.Button):
+        self.current_page = 0
+        self.update_buttons()
+        await interaction.response.edit_message(embed=self.generate_embed(), view=self)
+
+    @discord.ui.button(label="◀️ Prev", style=discord.ButtonStyle.primary)
+    async def prev_page(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if self.current_page > 0:
+            self.current_page -= 1
+            self.update_buttons()
+            await interaction.response.edit_message(embed=self.generate_embed(), view=self)
+
+    @discord.ui.button(label="Next ▶️", style=discord.ButtonStyle.primary)
+    async def next_page(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if self.current_page < self.pages - 1:
+            self.current_page += 1
+            self.update_buttons()
+            await interaction.response.edit_message(embed=self.generate_embed(), view=self)
+
+    @discord.ui.button(label="Last ⏩", style=discord.ButtonStyle.secondary)
+    async def last_page(self, interaction: discord.Interaction, button: discord.ui.Button):
+        self.current_page = self.pages - 1
+        self.update_buttons()
+        await interaction.response.edit_message(embed=self.generate_embed(), view=self)
 
 # ==========================================
 # COMMANDS
@@ -182,80 +328,20 @@ async def keylogs(interaction: discord.Interaction):
         
     current_time = int(time.time())
     
-    active_count = 0
-    expired_count = 0
-    used_count = 0
-    
-    embed = discord.Embed(
-        title="📊 Lamuerte Key Database",
-        description="Full list of generated keys and their current status.",
-        color=0x2b2d31,
-        timestamp=discord.utils.utcnow()
-    )
-    
     try:
         sorted_keys = sorted(keys.items(), key=lambda x: x[1].get("expires", 0) if isinstance(x[1], dict) else 0, reverse=True)
     except Exception:
         await interaction.followup.send("❌ Error sorting keys.")
         return
     
-    # Limit to 20 keys to avoid hitting Discord's 1024 char limit per field
-    for k, v in sorted_keys[:20]:
-        if not isinstance(v, dict): continue
-        
-        expires = v.get("expires", 0)
-        hwids = v.get("hwids", [])
-        max_dev = v.get("max_devices", 1)
-        gen_by = v.get("generated_by", "Unknown")
-        
-        status_emoji = "🟢"
-        status_text = "Active"
-        
-        if current_time > expires:
-            status_emoji = "🔴"
-            status_text = "Expired"
-            expired_count += 1
-        elif len(hwids) >= max_dev:
-            status_emoji = "🟡"
-            status_text = "Maxed Out"
-            used_count += 1
-        else:
-            active_count += 1
-            
-        time_str = f"<t:{expires}:R>" if expires else "Unknown"
-        
-        # Build User list
-        user_list = []
-        if len(hwids) > 0:
-            for entry in hwids:
-                if isinstance(entry, dict):
-                    rbx_name = entry.get('username', 'Unknown Roblox User')
-                    user_list.append(f"👤 `{rbx_name}`")
-                elif isinstance(entry, str):
-                    user_list.append(f"👤 `{entry}`")
-        
-        users_display = "\n".join(user_list) if user_list else "*No devices bound*"
-        
-        field_value = (
-            f"**Status:** {status_emoji} {status_text}\n"
-            f"**Expires:** {time_str}\n"
-            f"**Devices:** `{len(hwids)}/{max_dev}`\n"
-            f"**Created By:** {gen_by}\n"
-            f"**Roblox Users:**\n{users_display}"
-        )
-        
-        embed.add_field(
-            name=f"🔑 `{k}`",
-            value=field_value,
-            inline=False
-        )
-        
-    if len(keys) > 20:
-        embed.set_footer(text=f"Showing 20 of {len(keys)} keys | Total: {len(keys)} | Active: {active_count} | Used: {used_count} | Expired: {expired_count}")
-    else:
-        embed.set_footer(text=f"Total: {len(keys)} | Active: {active_count} | Used: {used_count} | Expired: {expired_count}")
-        
-    await interaction.followup.send(embed=embed)
+    # 20 items per page
+    items_per_page = 20
+    pages = max(1, (len(sorted_keys) + items_per_page - 1) // items_per_page)
+    
+    view = KeyLogsView(sorted_keys, current_time, pages)
+    embed = view.generate_embed()
+    
+    await interaction.followup.send(embed=embed, view=view)
 
 @bot.tree.command(name="revokekey", description="Revoke and delete a key permanently")
 @app_commands.describe(key="The key you want to revoke")
