@@ -1,4 +1,4 @@
-# bot.py (Ultimate Key System - Firebase Delete Fix v2)
+# bot.py (Ultimate Key System - No-Race Delete v4)
 
 import discord
 from discord import app_commands
@@ -13,6 +13,7 @@ import re
 import traceback
 from threading import Thread
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from urllib.parse import quote
 
 # ==========================================
 # CONFIGURATION
@@ -118,20 +119,17 @@ async def fetch_firebase_keys():
 
 async def put_firebase_key(key, data):
     async with aiohttp.ClientSession() as session:
-        async with session.put(f"{FIREBASE_URL}/keys/{key}.json", json=data) as response:
+        async with session.put(f"{FIREBASE_URL}/keys/{quote(key, safe='')}.json", json=data) as response:
             return response.status in [200, 201]
 
 async def delete_firebase_key(key):
-    # CHANGED: quote the key so weird chars don't break the URL path
-    from urllib.parse import quote
     safe_key = quote(key, safe="")
+    url = f"{FIREBASE_URL}/keys/{safe_key}.json"
     async with aiohttp.ClientSession() as session:
-        async with session.delete(f"{FIREBASE_URL}/keys/{safe_key}.json") as response:
-            if response.status in [200, 201, 204]:
-                print(f"[*] Successfully deleted {key} from Firebase (status {response.status}).")
-                return True
-            print(f"[!] Failed to delete {key}. Status: {response.status} body: {await response.text()}")
-            return False
+        async with session.delete(url) as resp:
+            body = await resp.text()
+            print(f"[DEL] DELETE {url} -> {resp.status} body={body!r}")
+            return resp.status in (200, 201, 204), f"HTTP {resp.status}"
 
 # ==========================================
 # PAGINATION & MANAGEMENT VIEW
@@ -142,7 +140,6 @@ class KeyLogsView(discord.ui.View):
         self.keys = keys
         self.pages = pages
         self.current_page = 0
-        # CHANGED: remember the original message so the modal can edit it
         self.message: discord.Message | None = message
         self.update_buttons()
 
@@ -201,7 +198,7 @@ class KeyLogsView(discord.ui.View):
             self.pages = 1
             self.current_page = 0
             self.update_buttons()
-            return True  # CHANGED: empty is still a valid refresh
+            return True
         sorted_keys = sorted(
             new_keys.items(),
             key=lambda x: x[1].get("expires", 0) if isinstance(x[1], dict) else 0,
@@ -215,36 +212,35 @@ class KeyLogsView(discord.ui.View):
         return True
 
     @discord.ui.button(label="⏪ First", style=discord.ButtonStyle.secondary)
-    async def first_page(self, interaction: discord.Interaction, button: discord.ui.Button):
+    async def first_page(self, interaction, button):
         self.current_page = 0; self.update_buttons()
         await interaction.response.edit_message(embed=self.generate_embed(), view=self)
 
     @discord.ui.button(label="◀️ Prev", style=discord.ButtonStyle.primary)
-    async def prev_page(self, interaction: discord.Interaction, button: discord.ui.Button):
+    async def prev_page(self, interaction, button):
         if self.current_page > 0:
             self.current_page -= 1; self.update_buttons()
             await interaction.response.edit_message(embed=self.generate_embed(), view=self)
 
     @discord.ui.button(label="Next ▶️", style=discord.ButtonStyle.primary)
-    async def next_page(self, interaction: discord.Interaction, button: discord.ui.Button):
+    async def next_page(self, interaction, button):
         if self.current_page < self.pages - 1:
             self.current_page += 1; self.update_buttons()
             await interaction.response.edit_message(embed=self.generate_embed(), view=self)
 
     @discord.ui.button(label="Last ⏩", style=discord.ButtonStyle.secondary)
-    async def last_page(self, interaction: discord.Interaction, button: discord.ui.Button):
+    async def last_page(self, interaction, button):
         self.current_page = self.pages - 1; self.update_buttons()
         await interaction.response.edit_message(embed=self.generate_embed(), view=self)
 
     @discord.ui.button(label="🔄 Refresh", style=discord.ButtonStyle.success, row=1)
-    async def refresh_logs(self, interaction: discord.Interaction, button: discord.ui.Button):
+    async def refresh_logs(self, interaction, button):
         await interaction.response.defer()
         await self.refresh_data()
         await interaction.edit_original_response(embed=self.generate_embed(), view=self)
 
     @discord.ui.button(label="🗑️ Delete Key", style=discord.ButtonStyle.danger, row=1)
-    async def delete_key_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
-        # CHANGED: pass the message along so the modal can edit the real message
+    async def delete_key_btn(self, interaction, button):
         await interaction.response.send_modal(DeleteKeyModal(self, self.message or interaction.message))
 
 class DeleteKeyModal(discord.ui.Modal, title="Delete Key by Number"):
@@ -265,32 +261,39 @@ class DeleteKeyModal(discord.ui.Modal, title="Delete Key by Number"):
             key_num = int(self.number_input.value.strip())
             if key_num < 1 or key_num > len(self.parent_view.keys):
                 raise ValueError
-
-            key_to_delete = self.parent_view.keys[key_num - 1][0]
-
-            if not await delete_firebase_key(key_to_delete):
-                await interaction.followup.send(
-                    f"❌ Failed to delete `{key_to_delete}` from Firebase.",
-                    ephemeral=True
-                )
-                return
-
-            # CHANGED: refresh cache, then edit the ORIGINAL keylogs message.
-            await self.parent_view.refresh_data()
-            try:
-                await self.message.edit(embed=self.parent_view.generate_embed(), view=self.parent_view)
-            except discord.NotFound:
-                pass  # original message gone — cache still correct
-
-            await interaction.followup.send(
-                f"✅ Deleted #{key_num} → `{key_to_delete}`",
-                ephemeral=True
-            )
         except (ValueError, IndexError):
+            await interaction.followup.send("❌ Invalid number. Type a # from the list.", ephemeral=True)
+            return
+
+        # index into the flat sorted list
+        idx = key_num - 1
+        key_to_delete, _ = self.parent_view.keys[idx]
+
+        ok, reason = await delete_firebase_key(key_to_delete)
+        if not ok:
             await interaction.followup.send(
-                "❌ Invalid number. Type a # from the list.",
+                f"❌ Delete FAILED for `{key_to_delete}`\n**reason:** {reason}",
                 ephemeral=True
             )
+            return
+
+        # CHANGED: drop it from the local array immediately, no re-fetch.
+        # The firebase delete is confirmed 200; the embed no longer waits for propagation.
+        self.parent_view.keys.pop(idx)
+        self.parent_view.pages = max(1, (len(self.parent_view.keys) + 19) // 20)
+        if self.parent_view.current_page >= self.parent_view.pages:
+            self.parent_view.current_page = max(0, self.parent_view.pages - 1)
+        self.parent_view.update_buttons()
+
+        try:
+            await self.message.edit(embed=self.parent_view.generate_embed(), view=self.parent_view)
+        except discord.NotFound:
+            pass
+
+        await interaction.followup.send(
+            f"✅ Deleted #{key_num} → `{key_to_delete}` ({reason})",
+            ephemeral=True
+        )
 
 # ==========================================
 # COMMANDS
@@ -341,28 +344,29 @@ async def keylogs(interaction: discord.Interaction):
     )
     view = KeyLogsView(sorted_keys, max(1, (len(sorted_keys) + 19) // 20))
     msg = await interaction.followup.send(embed=view.generate_embed(), view=view)
-    view.message = msg  # CHANGED: keep the real message for later edits
+    view.message = msg
 
 @bot.tree.command(name="revokekey", description="Revoke a specific key via text")
 async def revokekey(interaction: discord.Interaction, key: str):
     await interaction.response.defer()
-    if await delete_firebase_key(key):
-        await interaction.followup.send(f"✅ Deleted key `{key}`.")
+    ok, reason = await delete_firebase_key(key)
+    if ok:
+        await interaction.followup.send(f"✅ Deleted key `{key}` ({reason}).")
     else:
-        await interaction.followup.send(f"❌ Failed to delete key `{key}`.")
+        await interaction.followup.send(f"❌ Failed to delete `{key}`\n**reason:** {reason}")
 
 @bot.tree.command(name="keyreset", description="Unbind HWIDs from a key")
 async def keyreset(interaction: discord.Interaction, key: str):
     await interaction.response.defer()
     async with aiohttp.ClientSession() as session:
-        async with session.get(f"{FIREBASE_URL}/keys/{key}.json") as response:
+        async with session.get(f"{FIREBASE_URL}/keys/{quote(key, safe='')}.json") as response:
             text = await response.text()
             data = json.loads(text) if text and text != "null" else None
     if not data:
         return await interaction.followup.send("❌ Key not found.")
     data["hwids"] = []
     async with aiohttp.ClientSession() as session:
-        async with session.put(f"{FIREBASE_URL}/keys/{key}.json", json=data) as response:
+        async with session.put(f"{FIREBASE_URL}/keys/{quote(key, safe='')}.json", json=data) as response:
             if response.status in [200, 201]:
                 await interaction.followup.send(f"✅ Unbound key `{key}`.")
             else:
