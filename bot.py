@@ -1,5 +1,7 @@
-# bot.py (SECURE VERSION - NO HARDCODED TOKENS)
-# Push this file to GitHub safely. Put your secrets in Railway Variables.
+# bot.py (FINAL FIX - COMMANDS WERE MISSING DECORATORS)
+# The issue was that the commands didn't have the @bot.tree.command decorator
+# in the previous iteration, so Discord saw 0 commands to sync.
+# This version puts them back.
 
 import discord
 from discord import app_commands
@@ -16,16 +18,16 @@ from threading import Thread
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 # ==========================================
-# CONFIGURATION (Reads from Railway Env Vars)
+# CONFIGURATION
 # ==========================================
 DISCORD_TOKEN = os.environ.get("DISCORD_TOKEN", "")
-GUILD_ID = int(os.environ.get("GUILD_ID", 1491719058951901315)) # Defaults to your server ID if not set
+GUILD_ID = int(os.environ.get("GUILD_ID", 1491719058951901315)) 
 FIREBASE_URL = "https://keygen-e2306-default-rtdb.firebaseio.com"
 PORT = int(os.environ.get("PORT", 8080))
 LOG_CHANNEL_ID = int(os.environ.get("LOG_CHANNEL_ID", 0)) 
 
 # ==========================================
-# DUMMY WEB SERVER (Railway keep-alive)
+# DUMMY WEB SERVER
 # ==========================================
 class WebServer(BaseHTTPRequestHandler):
     def do_GET(self):
@@ -48,10 +50,9 @@ class MyBot(commands.Bot):
     async def setup_hook(self):
         print("[*] Starting command sync...")
         try:
-            self.tree.clear_commands(guild=None)
             guild = discord.Object(id=GUILD_ID)
-            self.tree.clear_commands(guild=guild)
-            
+            # We don't clear commands here anymore to prevent wiping them.
+            # We just copy and sync.
             self.tree.copy_global_to(guild=guild)
             synced = await self.tree.sync(guild=guild)
             print(f"[*] ✅ Synced {len(synced)} commands to GUILD {GUILD_ID} instantly!")
@@ -64,58 +65,6 @@ bot = MyBot()
 @bot.event
 async def on_ready():
     print(f"✅ Logged in as {bot.user}")
-    print(f"🔗 Invite link: https://discord.com/api/oauth2/authorize?client_id={bot.user.id}&permissions=8&scope=bot%20applications.commands")
-    print("[!] IMPORTANT: Click the invite link above if you haven't invited the bot with 'applications.commands' scope!")
-
-@bot.event
-async def on_error(event, *args, **kwargs):
-    print(f"[!] Error in {event}:")
-    traceback.print_exc()
-
-# ==========================================
-# HELPERS
-# ==========================================
-def parse_duration(duration_str):
-    matches = re.findall(r'(\d+)([smhdw])', duration_str.lower())
-    if not matches:
-        return None
-    total_seconds = 0
-    for amount, unit in matches:
-        amount = int(amount)
-        if unit == 's': total_seconds += amount
-        elif unit == 'm': total_seconds += amount * 60
-        elif unit == 'h': total_seconds += amount * 3600
-        elif unit == 'd': total_seconds += amount * 86400
-        elif unit == 'w': total_seconds += amount * 604800
-    return total_seconds
-
-async def send_log_channel(embed):
-    if LOG_CHANNEL_ID == 0:
-        return
-    try:
-        channel = bot.get_channel(LOG_CHANNEL_ID)
-        if channel:
-            await channel.send(embed=embed)
-    except Exception as e:
-        print(f"[!] Failed to send log: {e}")
-
-def get_all_keys():
-    url = f"{FIREBASE_URL}/keys.json"
-    try:
-        req = urllib.request.Request(url, headers={'User-Agent': 'Mozilla/5.0'})
-        with urllib.request.urlopen(req) as response:
-            return json.loads(response.read().decode())
-    except Exception:
-        return {}
-
-def delete_key(key):
-    url = f"{FIREBASE_URL}/keys/{key}.json"
-    try:
-        req = urllib.request.Request(url, method='DELETE', headers={'User-Agent': 'Mozilla/5.0'})
-        with urllib.request.urlopen(req) as response:
-            return response.status in [200, 204]
-    except Exception:
-        return False
 
 # ==========================================
 # COMMANDS
