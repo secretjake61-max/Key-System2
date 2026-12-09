@@ -1,4 +1,4 @@
-# bot.py (Ultimate Key System - Clean UI & Numbered Deletion)
+# bot.py (Ultimate Key System - Firebase Delete Fix)
 
 import discord
 from discord import app_commands
@@ -88,7 +88,6 @@ async def send_webhook_log(data):
             embed = discord.Embed(title="🔑 Key Logged", color=0x2b2d31, timestamp=discord.utils.utcnow())
             embed.add_field(name="Key", value=f"`{data.get('key', 'Unknown')}`", inline=False)
             embed.add_field(name="Roblox User", value=f"`{data.get('roblox_user', 'Unknown')}`", inline=True)
-            embed.add_field(name="HWID", value=f"`{data.get('hwid', 'Unknown')[:15]}...`", inline=True)
             await channel.send(embed=embed)
     except Exception as e:
         print(f"[!] Failed to send webhook log: {e}")
@@ -124,8 +123,14 @@ async def put_firebase_key(key, data):
 
 async def delete_firebase_key(key):
     async with aiohttp.ClientSession() as session:
+        # Firebase DELETE request
         async with session.delete(f"{FIREBASE_URL}/keys/{key}.json") as response:
-            return response.status in [200, 204]
+            if response.status in [200, 204]:
+                print(f"[*] Successfully deleted {key} from Firebase.")
+                return True
+            else:
+                print(f"[!] Failed to delete {key}. Status: {response.status}")
+                return False
 
 # ==========================================
 # PAGINATION & MANAGEMENT VIEW
@@ -175,7 +180,6 @@ class KeyLogsView(discord.ui.View):
                 else: user_list.append(f"`{entry}`")
             users_display = ", ".join(user_list) if user_list else "*None*"
             
-            # Clean format: Title contains the number and short key. Details go below.
             embed.add_field(
                 name=f"#{key_number} | `{k}`",
                 value=f"**Status:** {status} | **Expires:** {time_str}\n**Devices:** `{len(hwids)}/{max_dev}` | **By:** {gen_by}\n**Users:** {users_display}",
@@ -191,7 +195,7 @@ class KeyLogsView(discord.ui.View):
             return False
         sorted_keys = sorted(new_keys.items(), key=lambda x: x[1].get("expires", 0) if isinstance(x[1], dict) else 0, reverse=True)
         self.keys = sorted_keys
-        self.pages = max(1, (len(sorted_keys) + 20 - 1) // 20)
+        self.pages = max(1, (len(sorted_keys) + 19) // 20)
         if self.current_page >= self.pages: self.current_page = max(0, self.pages - 1)
         self.update_buttons()
         return True
@@ -234,13 +238,17 @@ class DeleteKeyModal(discord.ui.Modal, title="Delete Key by Number"):
             key_num = int(self.number_input.value.strip())
             if key_num < 1 or key_num > len(self.parent_view.keys): raise ValueError
             
+            # Correctly map the list index back to the Firebase Key
             key_to_delete = self.parent_view.keys[key_num - 1][0]
+            
             if await delete_firebase_key(key_to_delete):
+                # Fetch latest data from Firebase, overwrite the cache
                 await self.parent_view.refresh_data()
+                # Update the Discord message with new embed
                 await interaction.edit_original_response(embed=self.parent_view.generate_embed(), view=self.parent_view)
-                await interaction.followup.send(f"✅ Key #{key_num} deleted.", ephemeral=True)
+                await interaction.followup.send(f"✅ Key #{key_num} has been permanently deleted.", ephemeral=True)
             else:
-                await interaction.followup.send(f"❌ Failed to delete key #{key_num}.", ephemeral=True)
+                await interaction.followup.send(f"❌ Failed to delete key #{key_num} from Firebase. Check permissions.", ephemeral=True)
         except ValueError:
             await interaction.followup.send("❌ Invalid number. Please type a valid # from the list.", ephemeral=True)
 
