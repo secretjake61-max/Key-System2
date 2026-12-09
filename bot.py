@@ -1,4 +1,4 @@
-# bot.py (Ultimate Key System - Numbered Key Deletion)
+# bot.py (Ultimate Key System - Clean UI & Numbered Deletion)
 
 import discord
 from discord import app_commands
@@ -24,7 +24,7 @@ PORT = int(os.environ.get("PORT", 8080))
 LOG_CHANNEL_ID = int(os.environ.get("LOG_CHANNEL_ID", 0)) 
 
 # ==========================================
-# DUMMY WEB SERVER (Railway keep-alive & Webhook)
+# DUMMY WEB SERVER
 # ==========================================
 class WebServer(BaseHTTPRequestHandler):
     def do_GET(self):
@@ -85,20 +85,10 @@ async def send_webhook_log(data):
     try:
         channel = bot.get_channel(LOG_CHANNEL_ID)
         if channel:
-            embed = discord.Embed(
-                title="🔑 Key Logged",
-                color=0x2b2d31,
-                timestamp=discord.utils.utcnow()
-            )
+            embed = discord.Embed(title="🔑 Key Logged", color=0x2b2d31, timestamp=discord.utils.utcnow())
             embed.add_field(name="Key", value=f"`{data.get('key', 'Unknown')}`", inline=False)
             embed.add_field(name="Roblox User", value=f"`{data.get('roblox_user', 'Unknown')}`", inline=True)
             embed.add_field(name="HWID", value=f"`{data.get('hwid', 'Unknown')[:15]}...`", inline=True)
-            
-            expires = data.get('expires_at', 0)
-            if expires:
-                embed.add_field(name="Expires", value=f"<t:{expires}:F>", inline=False)
-                
-            embed.set_footer(text="Lamuerte Fantasma • Webhook Log")
             await channel.send(embed=embed)
     except Exception as e:
         print(f"[!] Failed to send webhook log: {e}")
@@ -108,8 +98,7 @@ async def send_webhook_log(data):
 # ==========================================
 def parse_duration(duration_str):
     matches = re.findall(r'(\d+)([smhdw])', duration_str.lower())
-    if not matches:
-        return None
+    if not matches: return None
     total_seconds = 0
     for amount, unit in matches:
         amount = int(amount)
@@ -163,16 +152,13 @@ class KeyLogsView(discord.ui.View):
 
         embed = discord.Embed(
             title="📊 Lamuerte Key Database",
-            description=f"Showing page **{self.current_page + 1}** of **{self.pages}**\n*Use the Delete Button and enter the Number (e.g. 1) to remove a key.*",
+            description=f"Showing page **{self.current_page + 1}** of **{self.pages}**\n*Use the Delete Button and enter the # Number to remove a key.*",
             color=0x2b2d31,
             timestamp=discord.utils.utcnow()
         )
 
-        # Loop through the keys for this page, keeping track of the actual page number (1, 2, 3...)
         for idx, (k, v) in enumerate(current_keys):
             if not isinstance(v, dict): continue
-            
-            # The number corresponding to the key in this specific page view
             key_number = start_index + idx + 1
             
             expires = v.get("expires", 0)
@@ -180,41 +166,19 @@ class KeyLogsView(discord.ui.View):
             max_dev = v.get("max_devices", 1)
             gen_by = v.get("generated_by", "Unknown")
             
-            status_emoji = "🟢"
-            status_text = "Active"
-            
-            if current_time > expires:
-                status_emoji = "🔴"
-                status_text = "Expired"
-            elif len(hwids) >= max_dev:
-                status_emoji = "🟡"
-                status_text = "Maxed Out"
-                
+            status = "🟢 Active" if current_time <= expires and len(hwids) < max_dev else ("🔴 Expired" if current_time > expires else "🟡 Maxed")
             time_str = f"<t:{expires}:R>" if expires else "Unknown"
             
             user_list = []
-            if len(hwids) > 0:
-                for entry in hwids:
-                    if isinstance(entry, dict):
-                        rbx_name = entry.get('username', 'Unknown')
-                        user_list.append(f"👤 `{rbx_name}`")
-                    elif isinstance(entry, str):
-                        user_list.append(f"👤 `{entry}`")
+            for entry in hwids:
+                if isinstance(entry, dict): user_list.append(f"`{entry.get('username', 'Unknown')}`")
+                else: user_list.append(f"`{entry}`")
+            users_display = ", ".join(user_list) if user_list else "*None*"
             
-            users_display = "\n".join(user_list) if user_list else "*No devices bound*"
-            
-            field_value = (
-                f"**Status:** {status_emoji} {status_text}\n"
-                f"**Expires:** {time_str}\n"
-                f"**Devices:** `{len(hwids)}/{max_dev}`\n"
-                f"**Created By:** {gen_by}\n"
-                f"**Roblox Users:**\n{users_display}\n"
-                f"**Full Key:** `{k}`"
-            )
-            
+            # Clean format: Title contains the number and short key. Details go below.
             embed.add_field(
-                name=f"#{key_number} | 🔑 `{k[:8]}...`",
-                value=field_value,
+                name=f"#{key_number} | `{k}`",
+                value=f"**Status:** {status} | **Expires:** {time_str}\n**Devices:** `{len(hwids)}/{max_dev}` | **By:** {gen_by}\n**Users:** {users_display}",
                 inline=False
             )
         return embed
@@ -225,61 +189,41 @@ class KeyLogsView(discord.ui.View):
             self.keys = []
             self.pages = 1
             return False
-            
         sorted_keys = sorted(new_keys.items(), key=lambda x: x[1].get("expires", 0) if isinstance(x[1], dict) else 0, reverse=True)
         self.keys = sorted_keys
         self.pages = max(1, (len(sorted_keys) + 20 - 1) // 20)
-        if self.current_page >= self.pages:
-            self.current_page = max(0, self.pages - 1)
+        if self.current_page >= self.pages: self.current_page = max(0, self.pages - 1)
         self.update_buttons()
         return True
 
     @discord.ui.button(label="⏪ First", style=discord.ButtonStyle.secondary)
     async def first_page(self, interaction: discord.Interaction, button: discord.ui.Button):
-        self.current_page = 0
-        self.update_buttons()
-        await interaction.response.edit_message(embed=self.generate_embed(), view=self)
+        self.current_page = 0; self.update_buttons(); await interaction.response.edit_message(embed=self.generate_embed(), view=self)
 
     @discord.ui.button(label="◀️ Prev", style=discord.ButtonStyle.primary)
     async def prev_page(self, interaction: discord.Interaction, button: discord.ui.Button):
-        if self.current_page > 0:
-            self.current_page -= 1
-            self.update_buttons()
-            await interaction.response.edit_message(embed=self.generate_embed(), view=self)
+        if self.current_page > 0: self.current_page -= 1; self.update_buttons(); await interaction.response.edit_message(embed=self.generate_embed(), view=self)
 
     @discord.ui.button(label="Next ▶️", style=discord.ButtonStyle.primary)
     async def next_page(self, interaction: discord.Interaction, button: discord.ui.Button):
-        if self.current_page < self.pages - 1:
-            self.current_page += 1
-            self.update_buttons()
-            await interaction.response.edit_message(embed=self.generate_embed(), view=self)
+        if self.current_page < self.pages - 1: self.current_page += 1; self.update_buttons(); await interaction.response.edit_message(embed=self.generate_embed(), view=self)
 
     @discord.ui.button(label="Last ⏩", style=discord.ButtonStyle.secondary)
     async def last_page(self, interaction: discord.Interaction, button: discord.ui.Button):
-        self.current_page = self.pages - 1
-        self.update_buttons()
-        await interaction.response.edit_message(embed=self.generate_embed(), view=self)
+        self.current_page = self.pages - 1; self.update_buttons(); await interaction.response.edit_message(embed=self.generate_embed(), view=self)
 
     @discord.ui.button(label="🔄 Refresh", style=discord.ButtonStyle.success, row=1)
     async def refresh_logs(self, interaction: discord.Interaction, button: discord.ui.Button):
         await interaction.response.defer()
-        success = await self.refresh_data()
-        if success:
-            await interaction.edit_original_response(embed=self.generate_embed(), view=self)
-        else:
-            await interaction.followup.send("No keys found or error refreshing.", ephemeral=True)
+        if await self.refresh_data(): await interaction.edit_original_response(embed=self.generate_embed(), view=self)
+        else: await interaction.followup.send("No keys found.", ephemeral=True)
 
-    @discord.ui.button(label="🗑️ Delete Key (Enter #)", style=discord.ButtonStyle.danger, row=1)
+    @discord.ui.button(label="🗑️ Delete Key", style=discord.ButtonStyle.danger, row=1)
     async def delete_key_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await interaction.response.send_modal(DeleteKeyModal(self))
 
 class DeleteKeyModal(discord.ui.Modal, title="Delete Key by Number"):
-    number_input = discord.ui.TextInput(
-        label="Key Number (e.g. 1, 2, 3)",
-        placeholder="Enter the # number seen in the list",
-        required=True
-    )
-
+    number_input = discord.ui.TextInput(label="Key # (e.g. 1, 2, 3)", placeholder="Enter the # number seen in the list", required=True)
     def __init__(self, parent_view):
         super().__init__()
         self.parent_view = parent_view
@@ -288,182 +232,78 @@ class DeleteKeyModal(discord.ui.Modal, title="Delete Key by Number"):
         await interaction.response.defer()
         try:
             key_num = int(self.number_input.value.strip())
-            if key_num < 1 or key_num > len(self.parent_view.keys):
-                raise ValueError
+            if key_num < 1 or key_num > len(self.parent_view.keys): raise ValueError
             
-            # Adjust index based on list length
             key_to_delete = self.parent_view.keys[key_num - 1][0]
-            
-            success = await delete_firebase_key(key_to_delete)
-            if success:
+            if await delete_firebase_key(key_to_delete):
                 await self.parent_view.refresh_data()
                 await interaction.edit_original_response(embed=self.parent_view.generate_embed(), view=self.parent_view)
-                await interaction.followup.send(f"✅ Key #{key_num} (`{key_to_delete[:8]}...`) deleted.", ephemeral=True)
+                await interaction.followup.send(f"✅ Key #{key_num} deleted.", ephemeral=True)
             else:
                 await interaction.followup.send(f"❌ Failed to delete key #{key_num}.", ephemeral=True)
-                
         except ValueError:
-            await interaction.followup.send("❌ Invalid number entered. Please type a valid Number from the list.", ephemeral=True)
+            await interaction.followup.send("❌ Invalid number. Please type a valid # from the list.", ephemeral=True)
 
 # ==========================================
 # COMMANDS
 # ==========================================
 @bot.tree.command(name="genkey", description="Generate a new Lamuerte Key")
-@app_commands.describe(
-    devices="How many devices can use this key? (e.g. 1, 3, 5)",
-    preset="Quickly select a duration preset",
-    custom_time="Or type custom duration (e.g. 10m, 2h 30m)"
-)
+@app_commands.describe(devices="Max devices", preset="Duration preset", custom_time="e.g. 1h, 30m")
 @app_commands.choices(preset=[
-    app_commands.Choice(name="1 Minute", value="1m"),
-    app_commands.Choice(name="30 Minutes", value="30m"),
-    app_commands.Choice(name="1 Hour", value="1h"),
-    app_commands.Choice(name="12 Hours", value="12h"),
-    app_commands.Choice(name="1 Day", value="1d"),
-    app_commands.Choice(name="1 Week", value="1w"),
-    app_commands.Choice(name="Lifetime", value="999w")
+    app_commands.Choice(name="1 Minute", value="1m"), app_commands.Choice(name="1 Hour", value="1h"),
+    app_commands.Choice(name="1 Day", value="1d"), app_commands.Choice(name="Lifetime", value="999w")
 ])
 async def genkey(interaction: discord.Interaction, devices: int, preset: app_commands.Choice[str] = None, custom_time: str = None):
     await interaction.response.defer()
+    seconds = parse_duration(custom_time) if custom_time else (parse_duration(preset.value) if preset else None)
+    if not seconds or seconds <= 0: return await interaction.followup.send("❌ Invalid time format.")
     
-    if custom_time:
-        seconds = parse_duration(custom_time)
-        duration_text = custom_time
-    elif preset:
-        seconds = parse_duration(preset.value)
-        duration_text = preset.name
-    else:
-        await interaction.followup.send("❌ Please provide a `custom_time` or select a `preset`.")
-        return
-        
-    if not seconds or seconds <= 0:
-        await interaction.followup.send("❌ Invalid time format. Use `10s`, `5m`, `1h`.")
-        return
-
-    if devices < 1:
-        devices = 1
-        
-    chars = string.ascii_uppercase + string.digits
-    new_key = "LAMUERTE-" + ''.join(random.choices(chars, k=12))
+    new_key = "LAMUERTE-" + ''.join(random.choices(string.ascii_uppercase + string.digits, k=12))
     expires_at = int(time.time()) + seconds
+    data = {"hwids": [], "max_devices": max(1, devices), "expires": expires_at, "generated_by": str(interaction.user)}
     
-    data = {
-        "hwids": [],
-        "max_devices": devices,
-        "expires": expires_at,
-        "generated_by": str(interaction.user)
-    }
-    
-    try:
-        success = await put_firebase_key(new_key, data)
-        if success:
-            embed = discord.Embed(
-                title="✨ Lamuerte Fantasma | Key Generated",
-                color=discord.Color.from_rgb(255, 255, 255),
-                timestamp=discord.utils.utcnow()
-            )
-            embed.add_field(name="🔑 Your Key", value=f"```fix\n{new_key}\n```", inline=False)
-            embed.add_field(name="⏱️ Duration", value=f"`{duration_text}`", inline=True)
-            embed.add_field(name="📱 Device Lock", value=f"`{devices} Device(s)`", inline=True)
-            embed.add_field(name="👤 Generated By", value=interaction.user.mention, inline=True)
-            embed.add_field(name="📅 Expires", value=f"<t:{expires_at}:F> (<t:{expires_at}:R>)", inline=False)
-            embed.set_thumbnail(url=interaction.user.display_avatar.url)
-            embed.set_footer(text="Lamuerte Fantasma • Premium Key System")
-            
-            await interaction.followup.send(embed=embed)
-        else:
-            await interaction.followup.send("❌ Error saving to database.")
-    except Exception as e:
-        await interaction.followup.send(f"❌ Error: {str(e)}")
+    if await put_firebase_key(new_key, data):
+        embed = discord.Embed(title="✨ Lamuerte | Key Generated", color=0xffffff, timestamp=discord.utils.utcnow())
+        embed.add_field(name="🔑 Key", value=f"```fix\n{new_key}\n```", inline=False)
+        embed.add_field(name="⏱️ Expires", value=f"<t:{expires_at}:R>", inline=True)
+        embed.add_field(name="📱 Limit", value=f"`{max(1, devices)} Device(s)`", inline=True)
+        await interaction.followup.send(embed=embed)
+    else:
+        await interaction.followup.send("❌ Database Error.")
 
-@bot.tree.command(name="keylogs", description="View all generated keys and their status")
+@bot.tree.command(name="keylogs", description="View and manage keys")
 async def keylogs(interaction: discord.Interaction):
     await interaction.response.defer()
+    keys = await fetch_firebase_keys()
+    if not keys: return await interaction.followup.send("No keys found in database.")
     
-    try:
-        keys = await fetch_firebase_keys()
-    except Exception as e:
-        await interaction.followup.send(f"❌ Database Error: {str(e)}")
-        return
+    sorted_keys = sorted(keys.items(), key=lambda x: x[1].get("expires", 0) if isinstance(x[1], dict) else 0, reverse=True)
+    view = KeyLogsView(sorted_keys, max(1, (len(sorted_keys) + 19) // 20))
+    await interaction.followup.send(embed=view.generate_embed(), view=view)
 
-    if not keys:
-        await interaction.followup.send("No keys found in database.")
-        return
-        
-    try:
-        sorted_keys = sorted(keys.items(), key=lambda x: x[1].get("expires", 0) if isinstance(x[1], dict) else 0, reverse=True)
-    except Exception:
-        await interaction.followup.send("❌ Error sorting keys.")
-        return
-    
-    # 20 items per page
-    items_per_page = 20
-    pages = max(1, (len(sorted_keys) + items_per_page - 1) // items_per_page)
-    
-    view = KeyLogsView(sorted_keys, pages)
-    embed = view.generate_embed()
-    
-    await interaction.followup.send(embed=embed, view=view)
-
-@bot.tree.command(name="revokekey", description="Revoke and delete a key permanently")
-@app_commands.describe(key="The key you want to revoke")
+@bot.tree.command(name="revokekey", description="Revoke a specific key via text")
 async def revokekey(interaction: discord.Interaction, key: str):
     await interaction.response.defer()
-    
-    try:
-        success = await delete_firebase_key(key)
-        if success:
-            embed = discord.Embed(
-                title="🔴 Key Revoked",
-                description=f"The key `{key}` has been permanently deleted from the database.",
-                color=0xFF0000,
-                timestamp=discord.utils.utcnow()
-            )
-            embed.set_footer(text="Lamuerte Fantasma • Revocation System")
-            await interaction.followup.send(embed=embed)
-        else:
-            await interaction.followup.send(f"❌ Failed to revoke key `{key}`. It may not exist or there was an API error.")
-    except Exception as e:
-        await interaction.followup.send(f"❌ Error: {str(e)}")
+    if await delete_firebase_key(key):
+        await interaction.followup.send(f"✅ Deleted key `{key}`.")
+    else:
+        await interaction.followup.send(f"❌ Failed to delete key `{key}`.")
 
-@bot.tree.command(name="keyreset", description="Reset the HWIDs of a specific key (Unbind)")
-@app_commands.describe(key="The key you want to reset")
+@bot.tree.command(name="keyreset", description="Unbind HWIDs from a key")
 async def keyreset(interaction: discord.Interaction, key: str):
     await interaction.response.defer()
-    
-    try:
-        async with aiohttp.ClientSession() as session:
-            async with session.get(f"{FIREBASE_URL}/keys/{key}.json") as response:
-                text = await response.text()
-                data = json.loads(text) if text != "null" else None
+    async with aiohttp.ClientSession() as session:
+        async with session.get(f"{FIREBASE_URL}/keys/{key}.json") as response:
+            data = json.loads(await response.text()) if await response.text() != "null" else None
+    if not data: return await interaction.followup.send("❌ Key not found.")
+    data["hwids"] = []
+    async with aiohttp.ClientSession() as session:
+        async with session.put(f"{FIREBASE_URL}/keys/{key}.json", json=data) as response:
+            if response.status in [200, 201]: await interaction.followup.send(f"✅ Unbound key `{key}`.")
+            else: await interaction.followup.send(f"❌ Failed to reset.")
 
-        if not data:
-            await interaction.followup.send("❌ Key not found.")
-            return
-            
-        data["hwids"] = []
-        
-        async with aiohttp.ClientSession() as session:
-            async with session.put(f"{FIREBASE_URL}/keys/{key}.json", json=data) as response:
-                if response.status in [200, 201]:
-                    embed = discord.Embed(
-                        title="🔄 Key Reset",
-                        description=f"Successfully reset HWIDs for key `{key}`. The key can now be used on a new device.",
-                        color=0xFFFF00,
-                        timestamp=discord.utils.utcnow()
-                    )
-                    await interaction.followup.send(embed=embed)
-                else:
-                    await interaction.followup.send(f"❌ Failed to reset key: {response.status}")
-    except Exception as e:
-        await interaction.followup.send(f"❌ Error: {str(e)}")
-
-# ==========================================
-# MAIN ENTRY
-# ==========================================
 if __name__ == "__main__":
-    if not DISCORD_TOKEN:
-        print("ERROR: DISCORD_TOKEN environment variable is missing!")
+    if not DISCORD_TOKEN: print("ERROR: DISCORD_TOKEN missing!")
     else:
         Thread(target=run_server, daemon=True).start()
         bot.run(DISCORD_TOKEN)
