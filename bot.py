@@ -1,4 +1,4 @@
-# bot.py (Ultimate Key System - Final v7)
+# bot.py (Ultimate Key System - v8 Banner Top)
 
 import discord
 from discord import app_commands
@@ -322,7 +322,13 @@ async def genkey(interaction: discord.Interaction, devices: int, preset: app_com
     }
 
     if await put_firebase_key(new_key, data):
-        embed = discord.Embed(title="✨ Lamuerte Fantasma | Key Generated", color=0x2b2d31, timestamp=discord.utils.utcnow())
+        # Banner on top via description markdown
+        embed = discord.Embed(
+            title="✨ Lamuerte Fantasma | Key Generated",
+            description=f"![](https://i.imgur.com/cLKEf59.png)",
+            color=0x2b2d31,
+            timestamp=discord.utils.utcnow()
+        )
         
         # Key field
         embed.add_field(name="🔑 Your Key", value=f"```fix\n{new_key}\n```", inline=False)
@@ -341,9 +347,6 @@ async def genkey(interaction: discord.Interaction, devices: int, preset: app_com
         
         # Expires row
         embed.add_field(name="📅 Expires", value=f"<t:{expires_at}:f> (<t:{expires_at}:R>)", inline=False)
-        
-        # Add the banner from URL
-        embed.set_image(url=BANNER_URL)
         
         await interaction.followup.send(embed=embed)
     else:
